@@ -302,5 +302,5 @@ public final class DraftStore: Sendable {
 }
 
 extension Logger {
-  static let drafts = Logger(subsystem: "sh.kettu.ios", category: "drafts")
+  static let drafts = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "drafts")
 }

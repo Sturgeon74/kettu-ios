@@ -230,7 +230,7 @@ private struct AccountSetup {
     #expect(url.absoluteString.hasPrefix("https://www.kettu.test/signin/app/?"))
     let query = FakeAccountService.query(url.query ?? "")
     #expect(query["client_id"] == "kettu-ios")
-    #expect(query["redirect_uri"] == "sh.kettu.ios:/signin/callback")
+    #expect(query["redirect_uri"] == "com.sturgeon74.kettucustom.ios:/signin/callback")
     #expect(query["code_challenge_method"] == "S256")
     #expect(query["code_challenge"]?.count == 43)
     #expect((query["state"]?.count ?? 0) >= 32)

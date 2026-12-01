@@ -239,7 +239,7 @@ struct CloudServices: Sendable {
   }
 
   private static func invalid(_ text: String) {
-    Logger(subsystem: "sh.kettu.ios", category: "account").error(
+    Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "account").error(
       "\(text, privacy: .public) is no http or https URL; using the project's service")
   }
 }

@@ -210,5 +210,5 @@ nonisolated enum ItemLoader {
 }
 
 extension Logger {
-  static let share = Logger(subsystem: "sh.kettu.ios", category: "share")
+  static let share = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "share")
 }

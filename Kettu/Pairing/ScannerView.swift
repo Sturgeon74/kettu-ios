@@ -162,7 +162,7 @@ private enum Torch {
       device.torchMode = on ? .on : .off
       device.unlockForConfiguration()
     } catch {
-      Logger(subsystem: "sh.kettu.ios", category: "pairing").error(
+      Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "pairing").error(
         "The flashlight did not change: \(error.localizedDescription)")
     }
   }

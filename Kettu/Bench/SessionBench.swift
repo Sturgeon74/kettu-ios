@@ -831,6 +831,6 @@
   }
 
   extension Logger {
-    static let bench = Logger(subsystem: "sh.kettu.ios", category: "bench")
+    static let bench = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "bench")
   }
 #endif

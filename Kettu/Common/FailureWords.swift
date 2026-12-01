@@ -84,5 +84,5 @@ extension HostModel {
 }
 
 extension Logger {
-  static let failures = Logger(subsystem: "sh.kettu.ios", category: "failures")
+  static let failures = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "failures")
 }

@@ -203,7 +203,7 @@ extension AppModel {
 }
 
 extension Logger {
-  static let appGroup = Logger(subsystem: "sh.kettu.ios", category: "app-group")
+  static let appGroup = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "app-group")
 }
 
 extension SessionsSnapshot.Row {

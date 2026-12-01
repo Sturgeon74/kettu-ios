@@ -688,7 +688,7 @@ final class AppModel {
         try knownHosts.remove(host.id)
       } catch {
         // It comes back on the next launch; there is nothing on screen to retry from.
-        Logger(subsystem: "sh.kettu.ios", category: "hosts").error(
+        Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "hosts").error(
           "Could not forget a host: \(error.localizedDescription)")
       }
     }

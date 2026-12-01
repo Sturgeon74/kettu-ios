@@ -112,7 +112,7 @@ final class HostLoadModel {
 }
 
 extension Logger {
-  static let load = Logger(subsystem: "sh.kettu.ios", category: "load")
+  static let load = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "load")
 }
 
 extension View {

@@ -76,7 +76,7 @@ final class NotificationsModel {
   @ObservationIgnored private var followed: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var syncing: Task<Void, Never>?
   /// Serializes `push-hosts.json` writes and supports synchronous flushing before backgrounding.
-  @ObservationIgnored private let pushHostsQueue = DispatchQueue(label: "sh.kettu.ios.push-hosts", qos: .utility)
+  @ObservationIgnored private let pushHostsQueue = DispatchQueue(label: "com.sturgeon74.kettucustom.ios.push-hosts", qos: .utility)
 
   private init() {}
 
@@ -554,5 +554,5 @@ func withTimeout<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () 
 }
 
 extension Logger {
-  nonisolated static let notifications = Logger(subsystem: "sh.kettu.ios", category: "notifications")
+  nonisolated static let notifications = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "notifications")
 }

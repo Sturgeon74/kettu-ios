@@ -52,7 +52,7 @@ struct QRScanner: UIViewControllerRepresentable {
     do {
       try scanner.startScanning()
     } catch {
-      Logger(subsystem: "sh.kettu.ios", category: "pairing").error(
+      Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "pairing").error(
         "The scanner did not start: \(error.localizedDescription)")
     }
   }

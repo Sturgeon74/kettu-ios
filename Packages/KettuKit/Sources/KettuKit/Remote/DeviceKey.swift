@@ -26,9 +26,9 @@ public struct KeychainStore: SecretStore {
   private static let discoveryLock = Mutex<Void>(())
 
   public var service: String
-  /// Explicit Keychain access group override (for example `<TeamID>.sh.kettu.ios`), when known.
+  /// Explicit Keychain access group override (for example `<TeamID>.com.sturgeon74.kettucustom.ios`), when known.
   public var accessGroup: String?
-  /// Optional shared access group suffix (for example `sh.kettu.ios`) resolved at runtime from the
+  /// Optional shared access group suffix (for example `com.sturgeon74.kettucustom.ios`) resolved at runtime from the
   /// process's signed Keychain access group so the app and its extensions share the same item.
   public var sharedAccessGroupSuffix: String?
 
@@ -46,7 +46,7 @@ public struct KeychainStore: SecretStore {
 
   /// Extracts `<TeamID>.<suffix>` from a Keychain access group belonging to the app or one of its
   /// extensions (`<TeamID>.<suffix>` or `<TeamID>.<suffix>.<extension>`).
-  static func accessGroup(fromDiscoveredGroup group: String?, suffix: String = "sh.kettu.ios") -> String? {
+  static func accessGroup(fromDiscoveredGroup group: String?, suffix: String = "com.sturgeon74.kettucustom.ios") -> String? {
     guard let group, !group.isEmpty, !suffix.isEmpty else { return nil }
     let exactEnding = ".\(suffix)"
     let prefix: Substring
@@ -274,7 +274,7 @@ public final class DeviceKeyStore: Sendable {
   private let cached = Mutex<NoiseKeyPair?>(nil)
 
   public init(
-    store: any SecretStore = KeychainStore(service: "sh.kettu.ios", sharedAccessGroupSuffix: "sh.kettu.ios")
+    store: any SecretStore = KeychainStore(service: "com.sturgeon74.kettucustom.ios", sharedAccessGroupSuffix: "com.sturgeon74.kettucustom.ios")
   ) {
     self.store = store
   }

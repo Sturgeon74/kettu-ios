@@ -483,5 +483,5 @@ public final class DeviceCache: Sendable {
 }
 
 extension Logger {
-  static let cache = Logger(subsystem: "sh.kettu.ios", category: "cache")
+  static let cache = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "cache")
 }

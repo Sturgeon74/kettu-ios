@@ -1280,8 +1280,8 @@ final class SessionModel {
 
 extension Logger {
   /// How long a session took to show after it was tapped, one line per open.
-  static let timing = Logger(subsystem: "sh.kettu.ios", category: "timing")
-  static let models = Logger(subsystem: "sh.kettu.ios", category: "models")
+  static let timing = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "timing")
+  static let models = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "models")
 }
 
 /// What the session works out of one turn of its thread, once, when the turn's rows are made.

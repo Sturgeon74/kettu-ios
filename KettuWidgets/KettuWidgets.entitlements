@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.sh.kettu.ios</string>
+		<string>group.com.sturgeon74.kettucustom.ios</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)sh.kettu.ios</string>
+		<string>$(AppIdentifierPrefix)com.sturgeon74.kettucustom.ios</string>
 	</array>
 </dict>
 </plist>
