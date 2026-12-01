@@ -86,6 +86,8 @@ struct Row<Lead: View, Trail: View, Extra: View>: View {
   var timeMark: AnyView?
   /// How many lines the second line may take.
   var lines = 1
+  var titleLines = 1
+  var verticalPadding: CGFloat = 9
   @ViewBuilder var lead: Lead
   /// At the row's end, centered on its two lines.
   @ViewBuilder var trail: Trail
@@ -98,7 +100,7 @@ struct Row<Lead: View, Trail: View, Extra: View>: View {
         VStack(alignment: .leading, spacing: 2) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             title.font(Typography.body).fontWeight(unread ? .semibold : .medium).foregroundStyle(Palette.ink)
-              .lineLimit(1)
+              .lineLimit(titleLines)
             if let badge { badge.fixedSize() }
             Spacer(minLength: 0)
             if pinned {
@@ -142,7 +144,7 @@ struct Row<Lead: View, Trail: View, Extra: View>: View {
       trail
     }
     .padding(.horizontal, 20)
-    .padding(.vertical, 9)
+    .padding(.vertical, verticalPadding)
     .contentShape(Rectangle())
   }
 

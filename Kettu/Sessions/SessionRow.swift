@@ -23,13 +23,17 @@ struct SessionRow: View {
   private var running: Bool { (summary.status.isRunning || subagents.contains(where: \.working)) && !waiting }
 
   var body: some View {
+    let time = Text(verbatim: RelativeTime.clock(summary.updatedAt))
     Row(
       title: Text(summary.shownTitle),
-      time: Text(verbatim: RelativeTime.clock(summary.updatedAt)),
+      note: compact ? time : nil,
+      time: compact ? nil : time,
       unread: summary.attention == .unread,
       pinned: summary.pinnedAt != nil,
       detail: detail?.font(.subheadline),
-      badge: subagents.isEmpty ? nil : AnyView(SubagentBadge(host: host, subagents: subagents))
+      badge: subagents.isEmpty ? nil : AnyView(SubagentBadge(host: host, subagents: subagents)),
+      titleLines: compact ? 2 : 1,
+      verticalPadding: compact ? 6 : 9
     ) {
       Bubble {
         if failed {
@@ -54,9 +58,11 @@ struct SessionRow: View {
         .accessibilityLabel(childrenOpen ? Text("Collapse") : Text("Expand"))
       }
     } extra: {
-      SessionFacts(host: host, summary: summary, folded: foldedChildren)
+      if !compact || foldedChildren != nil || summary.pr != nil || summary.branch?.isEmpty == false {
+        SessionFacts(host: host, summary: summary, folded: foldedChildren, showsLocation: !compact)
+      }
     }
-    .padding(.horizontal, compact ? -24 : 0)
+    .padding(.horizontal, compact ? -20 : 0)
     .opacity(host.isOffline ? 0.45 : 1)
     .accessibilityElement(children: subagents.isEmpty && toggleChildren == nil ? .combine : .contain)
   }

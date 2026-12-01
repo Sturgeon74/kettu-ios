@@ -1,12 +1,8 @@
 import KettuKit
 import SwiftUI
 
-/// Sessions by state and then by day. Pushed from a computer's page it lists that computer's;
-/// on iPad it is the sidebar, with the sections above the sessions of the computers shown.
+/// A computer's sessions by state and then by day, pushed from its page.
 struct SessionListView: View {
-  /// The sidebar's selection on iPad; nil for the pushed page, where a row opens its session.
-  var sidebar: Binding<SidebarItem?>?
-  /// One computer's sessions, from its page; nil for the sidebar, which follows the computer filter.
   var hostId: String?
   var filter = HostSessionFilter.all
   @Environment(AppModel.self) private var app
@@ -15,8 +11,6 @@ struct SessionListView: View {
   private struct Entry: Identifiable {
     let host: HostModel
     let summary: SessionSummary
-    let subagents: [SessionSummary]
-    let children: [SessionSummary]
     let hasWaitingDescendant: Bool
     let hasRunningDescendant: Bool
 
@@ -45,8 +39,6 @@ struct SessionListView: View {
         Entry(
           host: host,
           summary: summary,
-          subagents: SessionSubagents.directSubagents(of: summary.id, in: summaries),
-          children: SessionSubagents.childSessions(of: summary.id, in: summaries),
           hasWaitingDescendant: SessionSubagents.hasWaitingDescendant(of: summary.id, in: summaries),
           hasRunningDescendant: SessionSubagents.hasRunningDescendant(of: summary.id, in: summaries)
         )
@@ -58,101 +50,6 @@ struct SessionListView: View {
   }
 
   var body: some View {
-    SwiftUI.Group {
-      if let sidebar { sidebarList(sidebar) } else { page }
-    }
-    .onChange(of: app.hostFilter) { projectFilter = nil }
-  }
-
-  // MARK: Sidebar
-
-  private func sidebarList(_ selection: Binding<SidebarItem?>) -> some View {
-    List(selection: selection) {
-      Section {
-        sectionRow(.sessions, "Sessions", .sessions, badge: app.waitingCount)
-        sectionRow(.bots, "Bots", .bot, badge: app.botNeedsYouCount)
-        sectionRow(.artifacts, "Artifacts", .artifacts)
-        sectionRow(.usage, "Usage", .usage)
-      }
-      Section {
-        HostFilterChips()
-        if projects.count > 1 { projectMenu }
-      }
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-      .selectionDisabled()
-      let groups = groups
-      if groups.isEmpty {
-        Text("No sessions yet").foregroundStyle(.secondary).selectionDisabled()
-      }
-      ForEach(groups, id: \.id) { group in
-        Section {
-          ForEach(group.rows) { row in
-            let foldKey = row.id
-            let hasChildren = !row.children.isEmpty
-            let childSelected = row.children.contains {
-              app.selection == SessionRef(hostId: row.host.id, sessionId: $0.id)
-            }
-            let defaultOpen = row.children.contains { child in
-              child.working || child.waits
-                || row.host.subagents(of: child.id).contains { $0.working || $0.waits }
-            }
-            let open = hasChildren && (childSelected || app.folds.isOpen(key: foldKey, defaultOpen: defaultOpen))
-            SessionRow(
-              host: row.host,
-              summary: row.summary,
-              subagents: row.subagents,
-              foldedChildren: hasChildren && !open ? row.children.count : nil,
-              childrenOpen: hasChildren ? open : nil,
-              toggleChildren: hasChildren ? { app.folds.set(key: foldKey, open: !open) } : nil,
-              compact: true
-            )
-            .contextMenu { SessionMenuItems(host: row.host, summary: row.summary) }
-            .sessionSwipeActions(app: app, host: row.host, summary: row.summary)
-            .tag(SidebarItem.session(SessionRef(hostId: row.host.id, sessionId: row.summary.id)))
-
-            if open {
-              ForEach(row.children) { child in
-                SidebarChildRow(
-                  host: row.host,
-                  summary: child,
-                  subagents: row.host.subagents(of: child.id)
-                )
-                .contextMenu { SessionMenuItems(host: row.host, summary: child) }
-                .sessionSwipeActions(app: app, host: row.host, summary: child)
-                .tag(SidebarItem.session(SessionRef(hostId: row.host.id, sessionId: child.id)))
-              }
-            }
-          }
-        } header: {
-          Text(group.title.shown)
-        }
-      }
-    }
-    .listStyle(.sidebar)
-    .navigationTitle("")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      AccountToolbarItem()
-      ToolbarItem(placement: .topBarTrailing) { SearchButton() }
-      KettuToolbarSpacer(placement: .topBarTrailing)
-      ToolbarItem(placement: .topBarTrailing) { NewSessionButton() }
-    }
-  }
-
-  private func sectionRow(
-    _ section: AppSection, _ title: LocalizedStringKey, _ icon: ImageResource, badge: Int = 0
-  ) -> some View {
-    // Keep `.tag` outermost so SwiftUI `List(selection:)` preserves the row's selection tag
-    // when a badge modifier is attached.
-    Label(title, image: icon)
-      .badge(badge)
-      .tag(SidebarItem.section(section))
-  }
-
-  // MARK: Page
-
-  private var page: some View {
     List {
       SwiftUI.Group {
         if projects.count > 1 {
@@ -175,6 +72,7 @@ struct SessionListView: View {
     .contentMargins(.bottom, 24, for: .scrollContent)
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: app.hostFilter) { projectFilter = nil }
   }
 
   private var title: String {
@@ -253,38 +151,4 @@ struct SessionListView: View {
   }
 
   private static func date(_ summary: SessionSummary) -> Date { Date(timeIntervalSince1970: summary.updatedAt / 1000) }
-}
-
-/// Indented child sub-session row inside the regular-width split sidebar, carrying its own
-/// agent mark, status indicator, and `SubagentBadge` when it has sub-agents.
-private struct SidebarChildRow: View {
-  let host: HostModel
-  let summary: SessionSummary
-  let subagents: [SessionSummary]
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Image(icon: .subsession)
-        .font(Typography.icon(11))
-        .foregroundStyle(Palette.faint)
-        .accessibilityHidden(true)
-      Bubble(size: 22) {
-        AgentMark(summary.agentId, size: AgentMark.harness(summary.agentId) == "codex" ? 13 : 12)
-      }
-      Text(verbatim: summary.shownTitle)
-        .font(.subheadline)
-        .fontWeight(summary.attention == .unread || summary.working || summary.waits ? .medium : .regular)
-        .foregroundStyle(Palette.ink)
-        .lineLimit(1)
-      if !subagents.isEmpty {
-        SubagentBadge(host: host, subagents: subagents).fixedSize()
-      }
-      Spacer(minLength: 4)
-      SubSessionStateMark(summary: summary, size: 11)
-    }
-    .padding(.leading, 14)
-    .padding(.vertical, 3)
-    .opacity(host.isOffline ? 0.45 : 1)
-    .accessibilityElement(children: subagents.isEmpty ? .combine : .contain)
-  }
 }

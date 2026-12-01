@@ -67,6 +67,12 @@ The simulator has no camera, so it pairs from the code's link:
 
 The simulator shares the Mac's network, so a host on the same Mac is reached at the addresses its code carries.
 
+## Previewing the iPad sidebar
+
+Launch a Debug build on an iPad simulator with `-KettuGallery sidebar -localNetworkNoteShown YES -localMode YES` to see synthetic projects and conversations on two computers. This fixture covers both multi-folder and legacy projects. The sidebar reads source-folder associations from the host, and disclosure choices are saved locally by computer and path. A shared hierarchy of folders above projects would need its own host metadata.
+
+The sidebar displays each project's host-provided icon, including emoji or a tint set on the Mac. The gallery includes both icon types and a project from a host that omits icons.
+
 ## Signing in and the relay against local services
 
 A Debug build reaches the account service and the relay named by a launch argument or the environment instead of the project's: `-KettuAccountURL http://localhost:<port>` (or `KETTU_ACCOUNT_URL`), the origin that serves `/signin/app/` and `/api/`, and `-KettuRelayURL http://localhost:<port>` (or `KETTU_RELAY_URL`), the main relay. A local relay signs its region list with a key of its own, which the app takes from `-KettuRegionKeys <id>=<base64url public key>` (or `KETTU_REGION_KEYS`), only when the relay is not the project's. Start your local services (such as a local [`KettuAI/relay`](https://github.com/KettuAI/relay) instance), then launch with `xcrun simctl launch <simulator> sh.kettu.ios -KettuAccountURL … -KettuRelayURL … -KettuRegionKeys …`. A Release build always uses the project's services.

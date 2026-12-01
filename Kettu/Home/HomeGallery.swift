@@ -6,10 +6,14 @@
   /// for a review, sessions at work, a failed one and a finished one, for the Needs you card's
   /// kinds and the Overview's states a test host cannot reach. A Debug build launched with
   /// `-KettuGallery home` opens the app on them; with `-KettuGallery overview`, on one computer with
-  /// the Overview frames' six rows. Neither is in a Release build.
+  /// the Overview frames' six rows; with `-KettuGallery sidebar`, on two computers with
+  /// multi-folder and legacy project metadata. These fixtures are absent from Release builds.
   enum HomeGallery {
-    static var isOn: Bool { ["home", "overview"].contains(UserDefaults.standard.string(forKey: "KettuGallery")) }
+    static var isOn: Bool {
+      ["home", "overview", "sidebar"].contains(UserDefaults.standard.string(forKey: "KettuGallery"))
+    }
     private static var overviewOnly: Bool { UserDefaults.standard.string(forKey: "KettuGallery") == "overview" }
+    private static var sidebarOnly: Bool { UserDefaults.standard.string(forKey: "KettuGallery") == "sidebar" }
 
     static func hosts() -> [HostModel] {
       let now = Date.now.timeIntervalSince1970 * 1000
@@ -18,12 +22,31 @@
       var box = base
       let macList =
         overviewOnly
-        ? overviewSessions : macSessions + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
-      let boxList = overviewOnly ? [] : boxSessions
+        ? overviewSessions
+        : sidebarOnly
+          ? sidebarSessions
+          : macSessions + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
+      let boxList = overviewOnly ? [] : sidebarOnly ? Array(boxSessions.prefix(1)) : boxSessions
       mac["sessions.list"] = .array(macList.map { $0.summary(now) })
       box["sessions.list"] = .array(boxList.map { $0.summary(now) })
-      mac["tasks.list"] = .array([.object(taskSummary(now))])
+      mac["tasks.list"] = sidebarOnly ? [] : .array([.object(taskSummary(now))])
       box["tasks.list"] = []
+      if sidebarOnly {
+        mac["projects.list"] = [
+          [
+            "path": .string(tracker), "name": "Habit Tracker", "missing": false, "lastOpenedAt": .double(now),
+            "icon": ["kind": "icon", "value": "bolt", "color": "yellow"],
+            "folders": [.string(tracker), "/Users/me/Dev/habits-web", "/Users/me/Dev/habits-api"],
+          ],
+          [
+            "path": "/Users/me/Dev/notes-api", "name": "Notes API", "missing": false, "lastOpenedAt": .double(now),
+            "icon": ["kind": "emoji", "value": "📝"],
+          ],
+        ]
+        box["projects.list"] = [
+          ["path": "/home/me/notes-api", "name": "Notes API", "missing": false, "lastOpenedAt": .double(now)]
+        ]
+      }
       mac["tasks.get#\(taskId)"] = taskView(now)
       mac["git.pullRequest"] = readyPullRequest(now)
       mac["artifacts.list"] = [readyArtifact(now)]
@@ -44,6 +67,22 @@
         HostModel(
           info: HostInfo(id: "gallery-box", name: "build-box", kind: .server, system: "Linux", version: "0.2.4"),
           channel: FixtureChannel(answers: box, offline: false)),
+      ]
+    }
+
+    private static var sidebarSessions: [Session] {
+      [
+        Session(
+          id: "g-sidebar-release", title: "Review the release checklist", project: tracker, pinned: true, minutes: 5),
+        Session(
+          id: "g-sidebar-web", title: "Build the weekly habit grid", agent: "codex",
+          project: "/Users/me/Dev/habits-web", minutes: 4, running: true),
+        Session(
+          id: "g-sidebar-api", title: "Check the date range query",
+          project: "/Users/me/Dev/habits-api", minutes: 10),
+        Session(
+          id: "g-sidebar-notes", title: "Audit sync retries", project: "/Users/me/Dev/notes-api",
+          minutes: 15, failed: true),
       ]
     }
 

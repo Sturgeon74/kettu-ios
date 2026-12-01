@@ -414,7 +414,8 @@ private struct SplitMain: View {
 
   var body: some View {
     NavigationSplitView {
-      SessionListView(sidebar: selection)
+      SessionSidebar(selection: selection)
+        .navigationSplitViewColumnWidth(min: 280, ideal: 350, max: 420)
     } detail: {
       SectionStack(section: .sessions) { detail }
         .id(app.selection.map { "\($0.hostId)/\($0.sessionId)" } ?? "\(app.section)")

@@ -102,6 +102,50 @@ private let summary: JSONValue = [
     #expect(channel.requests.map(\.params) == [["path": "/Users/a/habits-api"], ["path": "/Users/a/habits-api"]])
   }
 
+  @Test func readsProjectIconsAndSourceFoldersFromTheHost() async throws {
+    let projects: JSONValue = [
+      [
+        "path": "/tracker", "name": "Tracker", "missing": false, "lastOpenedAt": 5,
+        "icon": ["kind": "icon", "value": "bolt", "color": "yellow"],
+        "folders": ["/tracker", "/tracker-web"],
+      ],
+      [
+        "path": "/notes", "name": "Notes", "missing": false, "lastOpenedAt": 5,
+        "icon": ["kind": "emoji", "value": "📝"],
+      ],
+      ["path": "/legacy", "name": "Legacy", "missing": false, "lastOpenedAt": 5],
+    ]
+    let client = HostClient(channel: RecordingChannel(["projects.list": projects]))
+    let received = try await client.projects()
+    #expect(
+      received.map(\.icon) == [
+        ProjectIcon(kind: "icon", value: "bolt", color: "yellow"),
+        ProjectIcon(kind: "emoji", value: "📝", color: nil),
+        nil,
+      ])
+    #expect(received.first?.folders == ["/tracker", "/tracker-web"])
+  }
+
+  @Test func refreshesTheCachedProjectWhenTheHostChangesItsMetadata() throws {
+    var cache = HostCache()
+    let initial: JSONValue = ["path": "/tracker", "name": "Tracker", "missing": false, "lastOpenedAt": 5]
+    let project: Project = try initial.decode()
+    cache.load(sessions: [], projects: [project], agents: [], agentOptions: [])
+    let event = try HostEvent(json: [
+      "type": "projects.changed",
+      "projects": [
+        [
+          "path": "/tracker", "name": "Tracker", "missing": false, "lastOpenedAt": 5,
+          "icon": ["kind": "icon", "value": "future-glyph", "color": "green"],
+          "folders": ["/tracker", "/tracker-web"],
+        ]
+      ],
+    ])
+    cache.apply(event)
+    #expect(cache.projects.first?.icon == ProjectIcon(kind: "icon", value: "future-glyph", color: "green"))
+    #expect(cache.projects.first?.folders == ["/tracker", "/tracker-web"])
+  }
+
   @Test func listsAFoldersEntriesWithItsRepositories() throws {
     let json: JSONValue = [
       "folder": "/Users/a/Developer",

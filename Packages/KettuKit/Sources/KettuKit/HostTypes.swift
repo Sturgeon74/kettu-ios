@@ -37,6 +37,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var agentId: String
   public var projectPath: String
+  /// The owning project's primary path, retained if an additional source folder is removed.
+  public var projectOwner: String?
   public var scratch: Bool
   public var title: String?
   public var status: SessionStatus
@@ -228,8 +230,13 @@ public func sessionTitle(summary: SessionSummary?, session: SessionView?) -> Str
 public struct Project: Codable, Hashable, Sendable, Identifiable {
   public var path: String
   public var name: String
+  /// The host's custom sidebar icon, if the project has one.
+  public var icon: ProjectIcon?
   public var missing: Bool
   public var lastOpenedAt: Double
+  /// Source folders associated with this project, including the primary path on newer hosts.
+  public var folders: [String]?
+  public var archivedAt: Double?
 
   public var id: String { path }
 }

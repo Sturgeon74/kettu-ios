@@ -113,16 +113,20 @@ struct SessionFacts: View {
   var folded: Int?
   /// How its last turn ended, in the branch's place.
   var ending: Text?
+  /// The sidebar already shows the computer and project in its hierarchy.
+  var showsLocation = true
   @Environment(AppModel.self) private var app
 
   var body: some View {
     // The computer at the end; a spacer before it would add a second gap and cut the branch early.
     HStack(spacing: 10) {
       HStack(spacing: 10) {
-        if summary.scratch {
-          HomeFact(icon: .chat, text: Text("No project")).layoutPriority(2)
-        } else {
-          HomeFact(icon: .folder, text: Text(verbatim: host.projectName(summary.projectPath))).layoutPriority(2)
+        if showsLocation {
+          if summary.scratch {
+            HomeFact(icon: .chat, text: Text("No project")).layoutPriority(2)
+          } else {
+            HomeFact(icon: .folder, text: Text(verbatim: host.projectName(summary.projectPath))).layoutPriority(2)
+          }
         }
         if let pr = summary.pr {
           HomeFact(pr: pr).layoutPriority(2)
@@ -137,7 +141,7 @@ struct SessionFacts: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      HomeHostFact(host: host)
+      if showsLocation { HomeHostFact(host: host) }
     }
     .font(.footnote)
     .padding(.top, 1)

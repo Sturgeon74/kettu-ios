@@ -3,6 +3,14 @@ import Foundation
 // A host's projects as the host's `projects.*`, `git.branches` and `agents.listSessions` methods
 // read and write them. Times are milliseconds since 1970.
 
+/// A preset glyph or emoji from the host. Keep the tokens as strings so newer presets can fall
+/// back to a folder glyph on older clients.
+public struct ProjectIcon: Codable, Hashable, Sendable {
+  public let kind: String
+  public let value: String
+  public let color: String?
+}
+
 /// How a project names and prepares the worktrees of its new sessions.
 public struct ProjectWorktreeSettings: Codable, Hashable, Sendable {
   public static let defaultTemplate = "kettu/{slug}"
