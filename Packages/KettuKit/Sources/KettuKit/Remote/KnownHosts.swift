@@ -151,5 +151,5 @@ public final class KnownHostStore: Sendable {
 }
 
 extension Logger {
-  static let remote = Logger(subsystem: "sh.kettu.ios", category: "remote")
+  static let remote = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "remote")
 }

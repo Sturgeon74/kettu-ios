@@ -87,7 +87,7 @@ enum LiveInk {
 
 /// View model wrapping a decoded Live Activity state, deep-link URL, privacy flag, and compact copy.
 struct LiveShown {
-  private static let logger = Logger(subsystem: "sh.kettu.ios.widgets", category: "live-activity")
+  private static let logger = Logger(subsystem: "com.sturgeon74.kettucustom.ios.widgets", category: "live-activity")
 
   var shown: LiveActivityShown
   var url: URL?

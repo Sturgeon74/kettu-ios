@@ -48,5 +48,5 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
 }
 
 extension Logger {
-  nonisolated static let notifications = Logger(subsystem: "sh.kettu.ios", category: "notifications")
+  nonisolated static let notifications = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "notifications")
 }

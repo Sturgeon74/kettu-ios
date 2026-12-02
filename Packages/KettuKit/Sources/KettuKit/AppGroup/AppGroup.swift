@@ -3,7 +3,7 @@ import os
 
 /// The container the app shares with its widgets and its share extension.
 public enum AppGroup {
-  public static let id = "group.sh.kettu.ios"
+  public static let id = "group.com.sturgeon74.kettucustom.ios"
 
   /// Nil in a build without the App Group entitlement.
   public static var container: URL? {
@@ -50,5 +50,5 @@ public struct AppGroupFile<Value: Codable & Sendable>: Sendable {
 }
 
 extension Logger {
-  static let appGroup = Logger(subsystem: "sh.kettu.ios", category: "app-group")
+  static let appGroup = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "app-group")
 }

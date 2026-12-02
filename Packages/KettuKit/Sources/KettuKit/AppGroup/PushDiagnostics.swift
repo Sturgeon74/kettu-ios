@@ -39,7 +39,7 @@ public struct PushDiagnostics: Codable, Hashable, Sendable {
     if id.hasSuffix(".widgets") { return "widgets" }
     if id.hasSuffix(".notifications") { return "notifications" }
     if id.hasSuffix(".share") { return "share" }
-    if id == "sh.kettu.ios" { return "app" }
+    if id == "com.sturgeon74.kettucustom.ios" { return "app" }
     return "other"
   }
 

@@ -650,5 +650,5 @@ public final class ArtifactCache: Sendable {
 }
 
 extension Logger {
-  static let artifactCache = Logger(subsystem: "sh.kettu.ios", category: "artifact-cache")
+  static let artifactCache = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "artifact-cache")
 }

@@ -476,7 +476,7 @@ public actor AccountPairing {
       try await waitForWelcome(transport, origin: origin)
     } catch {
       guard !done else { return }
-      Logger(subsystem: "sh.kettu.ios", category: "remote").debug(
+      Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "remote").debug(
         "Pairing with a computer of the account ended: \(String(describing: error))")
       fail(lastClosing.map(Self.failure) ?? .void)
     }

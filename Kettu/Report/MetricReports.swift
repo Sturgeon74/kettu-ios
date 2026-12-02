@@ -94,7 +94,7 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
         try report.json.write(to: file, options: .atomic)
       }
     } catch {
-      Logger(subsystem: "sh.kettu.ios", category: "metrics").error(
+      Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "metrics").error(
         "Could not keep a metric report: \(error.localizedDescription)")
     }
   }

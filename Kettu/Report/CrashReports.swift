@@ -50,7 +50,7 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
         try crash.json.write(to: file, options: .atomic)
       }
     } catch {
-      Logger(subsystem: "sh.kettu.ios", category: "crash").error("Could not keep a crash report: \(error.localizedDescription)")
+      Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "crash").error("Could not keep a crash report: \(error.localizedDescription)")
     }
     load()
   }

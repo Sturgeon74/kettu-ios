@@ -155,5 +155,5 @@ extension PushOpener {
 }
 
 extension Logger {
-  static let push = Logger(subsystem: "sh.kettu.ios", category: "push")
+  static let push = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "push")
 }

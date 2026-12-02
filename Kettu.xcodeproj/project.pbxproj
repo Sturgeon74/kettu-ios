@@ -520,16 +520,17 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Kettu/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Kettu uses the camera to scan the pairing code your computer shows and to take photos you attach to a message.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Kettu saves to your photos the pages you save as pictures, and the screenshots and recordings you take of a mobile device.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Kettu uses Face ID to make sure it is you before it opens a terminal or allows an agent request.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Kettu connects straight to your computers on this network or your VPN.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Kettu saves to your photos the pages you save as pictures, and the screenshots and recordings you take of a mobile device.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -539,7 +540,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -558,16 +559,17 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Kettu/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Kettu uses the camera to scan the pairing code your computer shows and to take photos you attach to a message.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Kettu saves to your photos the pages you save as pictures, and the screenshots and recordings you take of a mobile device.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Kettu uses Face ID to make sure it is you before it opens a terminal or allows an agent request.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Kettu connects straight to your computers on this network or your VPN.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Kettu saves to your photos the pages you save as pictures, and the screenshots and recordings you take of a mobile device.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -577,7 +579,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -595,16 +597,17 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuWidgets/KettuWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuWidgets/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -623,16 +626,17 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuWidgets/KettuWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuWidgets/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -651,16 +655,17 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuShare/KettuShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuShare/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.share;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -679,16 +684,17 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuShare/KettuShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuShare/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.share;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -707,15 +713,16 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuNotifications/KettuNotifications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuNotifications/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.notifications;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.notifications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -734,15 +741,16 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KettuNotifications/KettuNotifications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DUW49454F4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KettuNotifications/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Kettu;
+				INFOPLIST_KEY_CFBundleDisplayName = "Kettu Custom";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.kettu.ios.notifications;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sturgeon74.kettucustom.ios.notifications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

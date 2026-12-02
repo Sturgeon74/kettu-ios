@@ -8,8 +8,8 @@ public struct AccountService: Sendable {
   public static let production = URL(string: "https://www.kettu.sh")!
   public static let clientId = "kettu-ios"
   /// Where the website hands the sign-in back, which the system gives the app.
-  public static let callbackScheme = "sh.kettu.ios"
-  public static let redirectURI = "sh.kettu.ios:/signin/callback"
+  public static let callbackScheme = "com.sturgeon74.kettucustom.ios"
+  public static let redirectURI = "com.sturgeon74.kettucustom.ios:/signin/callback"
 
   /// How long a request may take.
   static let timeout: TimeInterval = 15

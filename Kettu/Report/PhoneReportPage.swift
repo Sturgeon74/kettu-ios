@@ -475,7 +475,7 @@ struct PhoneBundle {
 /// This run's records of Kettu's own log, one line each. What the app marks private stays
 /// redacted, as iOS reads it back.
 enum PhoneLog {
-  nonisolated static let subsystem = "sh.kettu.ios"
+  nonisolated static let subsystem = "com.sturgeon74.kettucustom.ios"
 
   nonisolated static func text() throws -> String {
     let store = try OSLogStore(scope: .currentProcessIdentifier)

@@ -13,7 +13,7 @@ public final class AccountStore: Sendable {
   private static let item = "kettu-account"
   private let store: any SecretStore
 
-  public init(store: any SecretStore = KeychainStore(service: "sh.kettu.ios")) {
+  public init(store: any SecretStore = KeychainStore(service: "com.sturgeon74.kettucustom.ios")) {
     self.store = store
   }
 
@@ -359,5 +359,5 @@ public struct SignInCancelled: Error, Hashable, Sendable {
 }
 
 extension Logger {
-  static let account = Logger(subsystem: "sh.kettu.ios", category: "account")
+  static let account = Logger(subsystem: "com.sturgeon74.kettucustom.ios", category: "account")
 }
