@@ -527,8 +527,8 @@ struct SessionScreen: View {
     let shown = entered || reduceMotion
     // A List, whose cells size themselves: a LazyVStack in a ScrollView livelocked its layout at
     // full CPU when scrolled, its estimates for rows taller than the screen never settling.
-    return ScrollViewReader { proxy in
-      List {
+    let reader = ScrollViewReader { proxy in
+      let list = List {
         Group {
           if start > 0 || model.older != nil {
             // A hair high, so the item held in place moves no more than that.
@@ -581,91 +581,93 @@ struct SessionScreen: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
       }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      // The outline is the thread's scroll bar, drawn in its place.
-      .scrollIndicators(.hidden)
-      .environment(\.defaultMinListRowHeight, 0)
-      .environment(\.replyRuns, replyRuns)
-      .environment(
-        \.sideChatPassage,
-        thread.session.sideChat == nil
-          ? nil
-          : SideChatPassage(sessionId: model.id) { passage in
-            model.sideQuote = passage
-            model.sideChatOpen = true
-          }
-      )
-      .environment(\.answersInDock, docks(thread.session))
-      .buttonStyle(.borderless)
-      // Room for the capsule that floats over the top of the thread; the task's crumb takes its own.
-      .contentMargins(
-        .top, !model.host.state.isConnected && model.host.signal == .failed && step?.summary == nil ? 44 : 8,
-        for: .scrollContent
-      )
-      .defaultScrollAnchor(.bottom)
-      .scrollDismissesKeyboard(.interactively)
-      // One rounded reading for both the distance to the end and the outline: to 2 pt within 160 pt of
-      // the end, to 12 pt further up, so most scrolling changes nothing.
-      .onScrollGeometryChange(for: ThreadOutlineScroll.self) { geometry in
-        let visibleHeight = max(
-          0,
-          geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+      let scrollingList =
+        list
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        // The outline is the thread's scroll bar, drawn in its place.
+        .scrollIndicators(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
+        .environment(\.replyRuns, replyRuns)
+        .environment(
+          \.sideChatPassage,
+          thread.session.sideChat == nil
+            ? nil
+            : SideChatPassage(sessionId: model.id) { passage in
+              model.sideQuote = passage
+              model.sideChatOpen = true
+            }
         )
-        let rawToEnd =
-          geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
-          - geometry.contentOffset.y
-        let step: CGFloat = rawToEnd < 160 ? 2 : 12
-        return ThreadOutlineScroll(
-          offset: Double((geometry.contentOffset.y / step).rounded() * step),
-          toEnd: Double((rawToEnd / step).rounded() * step),
-          viewportHeight: Double((visibleHeight / 4).rounded() * 4),
-          contentHeight: Double((geometry.contentSize.height / step).rounded() * step))
-      } action: { old, scroll in
-        let new = CGFloat(scroll.toEnd)
-        let oldToEnd = CGFloat(old.toEnd)
-        if (new > 120) != farFromEnd { farFromEnd = new > 120 }
-        // Following stops on the user's own drag up, never on new output.
-        if scrollState.dragging && new > oldToEnd + 2 && following {
-          following = false
-        } else if following && !scrollState.dragging && scrollState.phase == .idle && new > oldToEnd + 2 {
-          // A row that grew once drawn, as a card that reads its state, keeps the end in view.
-          proxy.scrollTo(ConversationEnd.id, anchor: .bottom)
+        .environment(\.answersInDock, docks(thread.session))
+        .buttonStyle(.borderless)
+        // Room for the capsule that floats over the top of the thread; the task's crumb takes its own.
+        .contentMargins(
+          .top, !model.host.state.isConnected && model.host.signal == .failed && step?.summary == nil ? 44 : 8,
+          for: .scrollContent
+        )
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+        // One rounded reading for both the distance to the end and the outline: to 2 pt within 160 pt of
+        // the end, to 12 pt further up, so most scrolling changes nothing.
+        .onScrollGeometryChange(for: ThreadOutlineScroll.self) { geometry in
+          let visibleHeight = max(
+            0,
+            geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+          )
+          let rawToEnd =
+            geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+            - geometry.contentOffset.y
+          let step: CGFloat = rawToEnd < 160 ? 2 : 12
+          return ThreadOutlineScroll(
+            offset: Double((geometry.contentOffset.y / step).rounded() * step),
+            toEnd: Double((rawToEnd / step).rounded() * step),
+            viewportHeight: Double((visibleHeight / 4).rounded() * 4),
+            contentHeight: Double((geometry.contentSize.height / step).rounded() * step))
+        } action: { old, scroll in
+          let new = CGFloat(scroll.toEnd)
+          let oldToEnd = CGFloat(old.toEnd)
+          if (new > 120) != farFromEnd { farFromEnd = new > 120 }
+          // Following stops on the user's own drag up, never on new output.
+          if scrollState.dragging && new > oldToEnd + 2 && following {
+            following = false
+          } else if following && !scrollState.dragging && scrollState.phase == .idle && new > oldToEnd + 2 {
+            // A row that grew once drawn, as a card that reads its state, keeps the end in view.
+            proxy.scrollTo(ConversationEnd.id, anchor: .bottom)
+          }
+          if new < 40 && (!following || newBelow) {
+            following = true
+            newBelow = false
+          }
+          track.setFollowing(following)
+          track.apply(scroll)
         }
-        if new < 40 && (!following || newBelow) {
-          following = true
-          newBelow = false
+        .onChange(of: following, initial: true) { _, now in
+          track.setFollowing(now)
         }
-        track.setFollowing(following)
-        track.apply(scroll)
-      }
-      .onChange(of: following, initial: true) { _, now in
-        track.setFollowing(now)
-      }
-      .onScrollGeometryChange(for: Bool.self) {
-        $0.contentOffset.y + $0.contentInsets.top > 4
-      } action: { _, now in
-        underBar = now
-      }
-      .overlay(alignment: .top) { TopBarGround(shown: underBar) }
-      .onScrollPhaseChange { _, phase in
-        scrollState.dragging = phase == .interacting
-        track.setScrolling(phase == .interacting || phase == .decelerating)
-        if phase == .interacting && planOpen { closePlan() }
-        scrollState.phase = phase
-        if phase == .idle {
-          keyboard.reconcileIfNeeded()
-          if wantsEarlier { drawEarlier() }
+        .onScrollGeometryChange(for: Bool.self) {
+          $0.contentOffset.y + $0.contentInsets.top > 4
+        } action: { _, now in
+          underBar = now
         }
-      }
-      #if DEBUG
-        // The scroll bench moves the list as a finger would, so following lets go of the end.
-        .onChange(of: SessionBench.shared.driving) { _, driving in
-          scrollState.dragging = driving
-          track.setScrolling(driving)
+        .overlay(alignment: .top) { TopBarGround(shown: underBar) }
+        .onScrollPhaseChange { _, phase in
+          scrollState.dragging = phase == .interacting
+          track.setScrolling(phase == .interacting || phase == .decelerating)
+          if phase == .interacting && planOpen { closePlan() }
+          scrollState.phase = phase
+          if phase == .idle {
+            keyboard.reconcileIfNeeded()
+            if wantsEarlier { drawEarlier() }
+          }
         }
-      #endif
-      .onChange(of: items.dropFirst(start).first?.id) {
+        #if DEBUG
+          // The scroll bench moves the list as a finger would, so following lets go of the end.
+          .onChange(of: SessionBench.shared.driving) { _, driving in
+            scrollState.dragging = driving
+            track.setScrolling(driving)
+          }
+        #endif
+      return scrollingList.onChange(of: items.dropFirst(start).first?.id) {
         // Drawn above the item that was on top, which stays where it was, or below the end
         // while the thread follows it.
         track.invalidateOffscreen()
@@ -776,7 +778,7 @@ struct SessionScreen: View {
         track.setRows(outline.rows)
       }
     }
-    .overlay(alignment: .top) {
+    return reader.overlay(alignment: .top) {
       Group {
         if !model.host.state.isConnected, model.host.signal == .failed || (isStep && model.host.signal != .offline) {
           ConnectionCapsule(host: model.host).transition(.opacity)

@@ -46,6 +46,7 @@
       }
     },
     "%@ tightest" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -55,25 +56,18 @@
         }
       }
     },
-    "%@ used": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 已用"
+    "%@ used" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已用"
           }
         }
       }
     },
-    "%lld RUN": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 运行"
-          }
-        }
-      }
+    "%lld" : {
+
     },
     "%lld accounts tracked" : {
       "localizations" : {
@@ -736,25 +730,8 @@
         }
       }
     },
-    "Dual rings (7d + 5h)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "双环（7d + 5h）"
-          }
-        }
-      }
-    },
-    "Edit file": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑文件"
-          }
-        }
-      }
+    "Display" : {
+
     },
     "Done" : {
       "localizations" : {
@@ -762,6 +739,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已完成"
+          }
+        }
+      }
+    },
+    "Dual rings (7d + 5h)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双环（7d + 5h）"
           }
         }
       }
@@ -1213,32 +1200,23 @@
         }
       }
     },
-    "Pick the account, quota window, display mode, and layout style.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择账号、限额窗口、展示口径和布局样式。"
-          }
-        }
-      }
-    },
-    "Plan limit reached": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "套餐限额已用完"
-          }
-        }
-      }
-    },
     "Pick the account, display mode, and layout style." : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择账号、显示口径与布局方式。"
+          }
+        }
+      }
+    },
+    "Pick the account, quota window, display mode, and layout style." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择账号、限额窗口、展示口径和布局样式。"
           }
         }
       }
@@ -1680,45 +1658,11 @@
         }
       }
     },
-    "Weekly": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周限额"
-          }
-        }
-      }
+    "Turn finished" : {
+
     },
-    "What needs you and what runs on your computers.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "电脑上需要你处理的和正在运行的。"
-          }
-        }
-      }
-    },
-    "Window": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "限额窗口"
-          }
-        }
-      }
-    },
-    "Worked for %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用时 %@"
-          }
-        }
-      }
+    "Usage" : {
+
     },
     "Used" : {
       "localizations" : {
@@ -1781,12 +1725,32 @@
         }
       }
     },
+    "Weekly" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "周限额"
+          }
+        }
+      }
+    },
     "What needs you and what runs on your computers." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "电脑上需要你处理的和正在运行的。"
+          }
+        }
+      }
+    },
+    "Window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限额窗口"
           }
         }
       }
