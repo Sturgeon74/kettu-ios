@@ -43,7 +43,7 @@ final class AccountModel {
   func submitReport(bundle: Data, description: String) async throws -> String {
     try await core.submitReport(
       bundle: bundle, description: description, version: AboutView.versionAndBuild,
-      platform: "\(UIDevice.current.systemName.lowercased()) \(UIDevice.current.systemVersion)")
+      platform: UIDevice.current.canonicalPlatform)
   }
 
   /// The website's documentation.
@@ -162,6 +162,20 @@ final class AccountModel {
     return try await core.clients()
   }
 
+  /// 为当前登录账号的未登录 daemon 代签发独立设备凭证。
+  func delegateDaemon(
+    clientInfo: DaemonClientInfo,
+    mode: DaemonDelegationMode = .new
+  ) async throws -> DelegatedDaemon {
+    try await core.delegateDaemon(clientInfo: clientInfo, mode: mode)
+  }
+
+  /// 回收已代签发但未成功挂载到 daemon 的 refresh token（后台非取消任务执行，不阻塞调用方）。
+  func revokeDaemonInBackground(_ refreshToken: String) {
+    let core = core
+    Task.detached { try? await core.revokeDaemon(refreshToken) }
+  }
+
   #if DEBUG
     /// A gallery's account and the apps signed in to it, in place of the service's; nothing is
     /// asked of the service while it shows.
@@ -184,6 +198,18 @@ final class AccountModel {
     await core.signOut()
   }
 
+  /// Stable installation identifier persisted in UserDefaults so re-sign-ins replace this device's entry.
+  nonisolated private static let deviceIdKey = "accountDeviceId"
+
+  private static var deviceId: String {
+    if let existing = AccountClientInfo.normalizedDeviceId(UserDefaults.standard.string(forKey: deviceIdKey)) {
+      return existing
+    }
+    let created = UUID().uuidString.lowercased()
+    UserDefaults.standard.set(created, forKey: deviceIdKey)
+    return created
+  }
+
   /// How the account page lists this device.
   private static var client: AccountClientInfo {
     let device = UIDevice.current
@@ -193,8 +219,9 @@ final class AccountModel {
       let arch = "x86_64"
     #endif
     return AccountClientInfo(
-      name: device.model, os: "\(device.systemName) \(device.systemVersion)", arch: arch,
-      version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+      name: device.model, os: device.canonicalPlatform, arch: arch,
+      version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+      deviceId: deviceId)
   }
 
   /// The language the website's pages and the plan's name come in, as the app shows its own.

@@ -31,6 +31,7 @@ struct TaskScreen: View {
   @State private var stepOpened: StepOpened?
   @State private var panelSummary = PanelSummary()
   @State private var markedRead = false
+  @State private var keyboard = KeyboardInsetObserver()
 
   init(host: HostModel, taskId: String) {
     _model = State(initialValue: TaskPageModel(host: host, taskId: taskId))
@@ -82,9 +83,13 @@ struct TaskScreen: View {
       }
     }
     .navigationBarTitleDisplayMode(.inline)
+    .allowsHitTesting(menu == nil)
     .overlay {
       if menu != nil {
-        Color.black.opacity(0.001).ignoresSafeArea().onTapGesture(perform: closeMenu).accessibilityHidden(true)
+        Color.black.opacity(0.001).ignoresSafeArea()
+          .onTapGesture(perform: closeMenu)
+          .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in closeMenu() })
+          .accessibilityHidden(true)
       }
     }
     .overlay(alignment: .topTrailing) {
@@ -108,6 +113,9 @@ struct TaskScreen: View {
     .navigationDestination(item: $stepOpened) { opened in
       SessionScreen(model: host.session(opened.id)).environment(\.taskBelow, model.taskId)
     }
+    .onChange(of: panel) { _, next in if next != nil { menu = nil } }
+    .onChange(of: stepOpened) { _, next in if next != nil { menu = nil } }
+    .onDisappear { menu = nil }
     .sheet(item: $picking) { target in pickSheet(target) }
     .task { await model.start() }
     .task(id: worktree) {
@@ -175,8 +183,9 @@ struct TaskScreen: View {
     let open = docked && !needs.isEmpty
     Group {
       if chart {
-        TaskFlowchart(view: view, host: host, actions: actions, focus: open ? needs.first?.stepId : nil, controls: !open)
-        {
+        TaskFlowchart(
+          view: view, host: host, actions: actions, focus: open ? needs.first?.stepId : nil, controls: !open
+        ) {
           if let need = needs.first {
             TaskWaitPill(title: TaskDockWords.title(need, view: view, host: host)) {
               withAnimation(.snappy(duration: 0.3)) { docked = true }
@@ -184,39 +193,47 @@ struct TaskScreen: View {
           }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          if open {
-            TaskDock(view: view, model: model, actions: actions) {
-              withAnimation(.snappy(duration: 0.3)) { docked = false }
+          VStack(spacing: 0) {
+            if open {
+              TaskDock(view: view, model: model, actions: actions) {
+                withAnimation(.snappy(duration: 0.3)) { docked = false }
+              }
+              .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            KeyboardInsetSpacer(observer: keyboard, fill: .clear)
           }
         }
       } else {
         TaskTimeline(view: view, model: model, actions: actions)
           .safeAreaInset(edge: .bottom, spacing: 0) {
-            Group {
-              if !needs.isEmpty {
-                TaskDock(view: view, model: model, actions: actions)
-              } else if view.status == .running {
-                TaskComposer(model: model, view: view)
-              } else {
-                TaskEndedBar(view: view, host: host)
+            VStack(spacing: 0) {
+              Group {
+                if !needs.isEmpty {
+                  TaskDock(view: view, model: model, actions: actions)
+                } else if view.status == .running {
+                  TaskComposer(model: model, view: view)
+                } else {
+                  TaskEndedBar(view: view, host: host)
+                }
               }
-            }
-            .background {
-              LinearGradient(
-                stops: [
-                  .init(color: Palette.app.opacity(0), location: 0),
-                  .init(color: Palette.app, location: 0.3),
-                ], startPoint: .top, endPoint: .bottom
-              )
-              .padding(.top, -24)
-              .ignoresSafeArea(edges: .bottom)
-              .allowsHitTesting(false)
+              .background {
+                LinearGradient(
+                  stops: [
+                    .init(color: Palette.app.opacity(0), location: 0),
+                    .init(color: Palette.app, location: 0.3),
+                  ], startPoint: .top, endPoint: .bottom
+                )
+                .padding(.top, -24)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+              }
+              KeyboardInsetSpacer(observer: keyboard)
             }
           }
       }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+    .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .safeAreaInset(edge: .top, spacing: 0) {
       TaskViewSwitch(chart: $chart).padding(.bottom, 8)
     }
@@ -440,7 +457,8 @@ private struct TaskViewSwitch: View {
 
   var body: some View {
     Segmented(selection: $chart, options: [false, true], glass: true) { chart in
-      chart ? Text("\(Image(icon: .flowchart)) \(Text("Flowchart"))") : Text("\(Image(icon: .list)) \(Text("Timeline"))")
+      chart
+        ? Text("\(Image(icon: .flowchart)) \(Text("Flowchart"))") : Text("\(Image(icon: .list)) \(Text("Timeline"))")
     }
   }
 }
@@ -453,6 +471,7 @@ private struct TaskComposer: View {
   @State private var draft = ""
   @State private var focused = false
   @State private var sending = false
+  @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
 
   private var connected: Bool { model.host.state.isConnected }
   private var canSend: Bool { connected && !sending && draft.noteValue != nil }
@@ -464,7 +483,8 @@ private struct TaskComposer: View {
           if connected {
             PlainTextEditor(
               placeholder: "Add to the task for the running step and every step after it", text: $draft,
-              lines: 2...6, isFocused: $focused, style: .callout)
+              lines: 2...6, isFocused: $focused, style: .callout,
+              returnToSend: returnToSend, canSubmit: canSend, onSubmit: send)
           } else {
             Text("You can add when \(model.host.displayName) is back")
               .font(.callout)

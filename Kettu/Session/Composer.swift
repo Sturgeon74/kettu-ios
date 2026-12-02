@@ -34,10 +34,15 @@ struct ComposerArea: View {
   /// The model button's press that slides onto a row of the model menu.
   @State private var slide = ModelSlide()
   @State private var sliding = false
+  @AppStorage(RunningSendMode.storageKey) private var runningSendMode = RunningSendMode.queue
+  @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.menuSafeTop) private var menuSafeTop
 
   private var running: Bool { session.status.isRunning }
+  private var steersByDefault: Bool {
+    runningSendMode.effectiveMode(supportsSteering: model.supportsSteering) == .steer
+  }
   private var connected: Bool { model.host.state.isConnected }
   private var reconnecting: Bool { model.host.state == .reconnecting || model.host.state == .connecting }
   private var offline: Bool { !connected && !reconnecting }
@@ -139,9 +144,13 @@ struct ComposerArea: View {
     mention != nil ? model.folder : nil
   }
 
-  /// The session's prompt cache, when its lifetime is known or estimated.
-  private var cacheExpiry: CacheExpiry? {
-    CacheExpiry(session: session, account: model.host.agents.first { $0.id == session.agentId }?.account)
+  /// Unified prompt cache snapshot (hit rate, TTL expiry, and hit drop) for the tray and notices.
+  private var cacheSnapshot: PromptCacheSnapshot {
+    PromptCacheSnapshot.resolve(
+      session: session,
+      summary: model.summary,
+      account: model.host.agents.first { $0.id == session.agentId }?.account
+    )
   }
 
   /// A paste longer than this goes with the message as a "Pasted text" attachment, as on the desktop.
@@ -328,7 +337,7 @@ struct ComposerArea: View {
     }
     .overlay(alignment: .top) {
       if cachePopShown {
-        CacheExpiredPop(tokens: session.usage?.used ?? 0) {
+        CacheExpiredPop(tokens: cacheSnapshot.cachedContextTokens, estimate: cacheSnapshot.expiry?.estimate ?? false) {
           withAnimation(.easeOut(duration: 0.18)) { cachePopDismissed = true }
         }
         .alignmentGuide(.top) { $0[.bottom] + 8 }
@@ -340,8 +349,14 @@ struct ComposerArea: View {
     .coordinateSpace(.named(ComposerCard.space))
     .onGeometryChange(for: CGRect.self) {
       $0.frame(in: .global)
-    } action: {
-      area = $0
+    } action: { frame in
+      if abs(area.origin.x - frame.origin.x) > 0.5
+        || abs(area.origin.y - frame.origin.y) > 0.5
+        || abs(area.width - frame.width) > 0.5
+        || abs(area.height - frame.height) > 0.5
+      {
+        area = frame
+      }
     }
     .overlay(alignment: .bottom) { cardLayer }
     .keyboardAway(while: card == .model, focused: $focused)
@@ -389,7 +404,10 @@ struct ComposerArea: View {
             caret: $caret, moveCaret: $moveCaret,
             onPaste: { text in
               (text as NSString).length > Self.pastedTextChars && model.attachments.attachPastedText(text)
-            }
+            },
+            returnToSend: returnToSend,
+            canSubmit: canReturnSubmit,
+            onSubmit: submitFromReturn
           )
           .onChange(of: model.draft) { highlighted = 0 }
         } else {
@@ -419,10 +437,19 @@ struct ComposerArea: View {
         addCommand: { model.draft = "/\($0.name) " + model.draft }, choosePhotos: { choosingPhotos = true },
         takePhoto: { takingPhoto = true }, chooseFiles: { choosingFiles = true }, mention: mentionAction,
         history: historyAction, command: commandAction,
-        sideChat: session.sideChat == nil ? nil : { model.sideChatOpen = true }
+        sideChat: session.sideChat == nil ? nil : { model.sideChatOpen = true },
+        quickDispatch: isBotMainComposer ? botContext?.onQuickDispatch : nil
       )
       .offline(!connected)
-      if let mode {
+      if isBotMainComposer, let onQuickDispatch = botContext?.onQuickDispatch {
+        Button(action: onQuickDispatch) {
+          BotQuickDispatchChip()
+        }
+        .buttonStyle(ComposerChipStyle(filled: true))
+        .layoutPriority(1)
+        .offline(!connected)
+        .accessibilityLabel(Text("Quick dispatch"))
+      } else if let mode {
         Button {
           toggle(.mode)
         } label: {
@@ -453,7 +480,26 @@ struct ComposerArea: View {
     }
   }
 
-  /// 当前输入框右侧主按钮与独立停止按钮的解析状态。
+  /// Whether pressing Return (or Cmd+Return) can submit the current draft.
+  private var canReturnSubmit: Bool {
+    guard connected || reconnecting else { return false }
+    if waiting != nil { return model.canSend }
+    return model.canSend
+  }
+
+  /// Submits the current draft using the exact same delivery action as the Send button.
+  private func submitFromReturn() {
+    guard connected || reconnecting else { return }
+    if let waiting, model.canSend {
+      model.deny(waiting)
+      return
+    }
+    if model.canSend {
+      model.send(runningMode: runningSendMode)
+    }
+  }
+
+  /// Resolved state for the primary action button and separate Stop button.
   private var controlsState: ComposerControlsState {
     ComposerControlsState.resolve(
       ComposerControlsInput(
@@ -466,7 +512,9 @@ struct ComposerArea: View {
         isSwitchingAgent: model.switchingTo != nil,
         isConnected: connected,
         isLiveThread: model.cachedAt == nil,
-        isSendingQueuedNow: model.isSendingQueuedNow
+        isSendingQueuedNow: model.isSendingQueuedNow,
+        runningSendMode: runningSendMode,
+        supportsSteering: model.supportsSteering
       )
     )
   }
@@ -501,20 +549,20 @@ struct ComposerArea: View {
       return state.primaryEnabled ? 1 : 0.38
     case .sendQueuedHead:
       return state.primaryEnabled ? 1 : 0.55
-    case .sendDraft, .queueDraft, .denyAndSend:
+    case .sendDraft, .queueDraft, .steerDraft, .denyAndSend:
       return 1
     }
   }
 
-  /// 右下角主按钮：有草稿时发送/排队或拒绝权限；运行中输入框为空且队列含可发送消息时显示发送并立即发送队首；
-  /// 其余运行态显示停止；空闲态按草稿是否就绪显示蓝色或灰色发送按钮。
+  /// Trailing primary control: sends/queues/steers a draft or denies a permission request; while
+  /// running with an empty draft and a sendable queued head, sends the head; otherwise stops.
   @ViewBuilder private func primarySendControl(state: ComposerControlsState, compactHitArea: Bool) -> some View {
     switch state.primary {
     case .denyAndSend:
       if let waiting {
         Menu {
           Button {
-            model.send()
+            model.send(runningMode: .queue)
           } label: {
             Label("Queue it", image: .queue)
           }
@@ -531,7 +579,7 @@ struct ComposerArea: View {
     case .queueDraft:
       Menu {
         Button {
-          model.send()
+          model.send(runningMode: .queue)
         } label: {
           Label {
             Text("Queue it")
@@ -553,7 +601,7 @@ struct ComposerArea: View {
       } label: {
         SendFace(face: .send, compactHitArea: compactHitArea)
       } primaryAction: {
-        model.send()
+        model.send(runningMode: .queue)
       }
       .menuOrder(.fixed)
       .tint(Palette.ink)
@@ -561,6 +609,39 @@ struct ComposerArea: View {
       .buttonStyle(.plain)
       .accessibilityLabel("Queue it")
       .accessibilityHint("Hold for Send now")
+    case .steerDraft:
+      Menu {
+        Button {
+          model.send(runningMode: .steer)
+        } label: {
+          Label {
+            Text("Send now")
+          } icon: {
+            Image(icon: .bolt)
+          }
+          Text("Sends it into this turn straight away")
+        }
+        Button {
+          model.send(runningMode: .queue)
+        } label: {
+          Label {
+            Text("Queue it")
+          } icon: {
+            Image(icon: .queue)
+          }
+          Text("Sends when this turn ends")
+        }
+      } label: {
+        SendFace(face: .send, compactHitArea: compactHitArea)
+      } primaryAction: {
+        model.send(runningMode: .steer)
+      }
+      .menuOrder(.fixed)
+      .tint(Palette.ink)
+      .menuIndicator(.hidden)
+      .buttonStyle(.plain)
+      .accessibilityLabel("Send now")
+      .accessibilityHint("Hold to queue instead")
     case .sendQueuedHead(let itemId):
       Button {
         model.sendNow(itemId)
@@ -576,7 +657,9 @@ struct ComposerArea: View {
       .buttonStyle(.plain)
       .accessibilityLabel("Stop")
     case .sendDraft(let enabled):
-      Button(action: model.send) {
+      Button {
+        model.send(runningMode: runningSendMode)
+      } label: {
         SendFace(face: enabled ? .send : .idle, compactHitArea: compactHitArea)
       }
       .buttonStyle(.plain)
@@ -597,21 +680,29 @@ struct ComposerArea: View {
   }
 
   @ViewBuilder private var placeRow: some View {
-    HostIcon(model.host.info, size: 14, relativeTo: .footnote)
-      .overlay(alignment: .topTrailing) { ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3) }
-      .padding(.trailing, 3)
-    Text(model.host.displayName)
-      .lineLimit(1)
-      .truncationMode(.tail)
-    if !connected && !reconnecting {
-      Text(verbatim: model.host.signal.name)
-        .foregroundStyle(
-          model.host.signal == .offline ? AnyShapeStyle(.tertiary) : AnyShapeStyle(model.host.signal.color)
-        )
-        .lineLimit(1)
-        .layoutPriority(1)
-    }
     if isBotMainComposer {
+      Button {
+        model.infoOpen = true
+      } label: {
+        HStack(spacing: 5) {
+          HostIcon(model.host.info, size: 14, relativeTo: .footnote)
+            .overlay(alignment: .topTrailing) { ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3) }
+            .padding(.trailing, 3)
+            .fixedSize()
+            .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
+          Text(verbatim: model.host.displayName)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
+        }
+        .frame(minHeight: 34, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .layoutPriority(ComposerTrayPlaceLayout.placePriority)
+      .accessibilityLabel(Text(verbatim: model.host.displayName))
+      .accessibilityHint(Text("Opens session info"))
+
       if let bot = currentBot {
         let label = BotDisplay.projectsChipText(for: bot)
         Button {
@@ -626,56 +717,108 @@ struct ComposerArea: View {
         .buttonStyle(.plain)
         .disabled(!connected || botContext == nil)
         .padding(.leading, 8)
+        .layoutPriority(ComposerTrayPlaceLayout.botProjectsPriority)
         .accessibilityLabel(Text("Managed projects, \(label)"))
       }
     } else {
-      ProjectFolderMark(size: 15).opacity(connected || reconnecting ? 1 : 0.5).padding(.leading, 8)
-      Text(model.host.projectName(session.projectPath))
-        .lineLimit(1)
-        .truncationMode(.tail)
-    }
-    Spacer(minLength: 4)
-      .layoutPriority(-1)
-    if reconnecting {
-      Text("Sends when it is back")
-        .lineLimit(1)
-        .layoutPriority(1)
-    } else {
-      if connected, let expiry = cacheExpiry {
-        CacheTrayTimer(expiry: expiry)
-          .layoutPriority(2)
-      }
-      // Two gauges of one kind: the plan's tightest window for the model in use as a ring, the
-      // context as a pie. The ring gives its place to the connection's state while the computer is away.
-      Group {
-        if connected, let agent = model.host.agents.first(where: { $0.id == agentId }),
-          let window = model.host.planLimits(of: agent).holding(options.first { $0.category == .model })
-            .tightest(now: Date.now.timeIntervalSince1970 * 1000)
-        {
-          LimitGauge(window: window)
-            .padding(.trailing, 8)
-        }
-        if let usage = session.usage, usage.size > 0 {
-          let share = Double(usage.used) / Double(usage.size)
-          Button {
-            model.infoOpen = true
-          } label: {
-            HStack(spacing: 5) {
-              ContextPie(share: share)
-              Text(verbatim: "\(Int((share * 100).rounded()))%")
-                .monospacedDigit()
-                .lineLimit(1)
-            }
-            .frame(minHeight: 34)
-            .contentShape(Rectangle())
+      let projectName = model.host.projectName(session.projectPath)
+      Button {
+        model.infoOpen = true
+      } label: {
+        HStack(spacing: 10) {
+          HStack(spacing: 5) {
+            HostIcon(model.host.info, size: 14, relativeTo: .footnote)
+              .overlay(alignment: .topTrailing) {
+                ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3)
+              }
+              .padding(.trailing, 3)
+              .fixedSize()
+              .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
+            Text(verbatim: model.host.displayName)
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
           }
-          .buttonStyle(.plain)
+          .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
+
+          HStack(spacing: 5) {
+            ProjectFolderMark(size: 15)
+              .opacity(connected || reconnecting ? 1 : 0.5)
+              .fixedSize()
+              .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
+            Text(verbatim: projectName)
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .layoutPriority(ComposerTrayPlaceLayout.projectNamePriority)
+          }
+          .layoutPriority(ComposerTrayPlaceLayout.projectNamePriority)
+        }
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .layoutPriority(ComposerTrayPlaceLayout.placePriority)
+      .accessibilityLabel(
+        Text(
+          verbatim: ComposerTrayPlaceLayout.accessibilityLabel(
+            hostName: model.host.displayName,
+            projectName: projectName
+          )
+        )
+      )
+      .accessibilityHint(Text("Opens session info"))
+    }
+    Spacer(minLength: 6)
+      .layoutPriority(ComposerTrayPlaceLayout.spacerPriority)
+    if !connected {
+      TrayConnectionBadge(signal: model.host.signal)
+        .layoutPriority(ComposerTrayPlaceLayout.connectionBadgePriority)
+    } else {
+      PromptCacheClock(expiry: cacheSnapshot.expiry) { nowMs in
+        let cacheAlert = CacheTrayIndicator.showsAlert(snapshot: cacheSnapshot, running: running, nowMs: nowMs)
+        HStack(spacing: 8) {
+          if let agent = model.host.agents.first(where: { $0.id == agentId }),
+            let window = model.host.planLimits(of: agent).holding(options.first { $0.category == .model })
+              .tightest(now: nowMs)
+          {
+            Button {
+              model.infoOpen = true
+            } label: {
+              LimitGauge(window: window, compactOnly: cacheAlert)
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+          }
+          CacheTrayIndicator(snapshot: cacheSnapshot, running: running, nowMs: nowMs) {
+            model.infoOpen = true
+          }
           .layoutPriority(2)
-          .accessibilityLabel(Text("Context \(Int((share * 100).rounded()))% used"))
-          .accessibilityHint("Opens what fills the context")
+          if let usage = session.usage, usage.size > 0 || usage.pending == true {
+            let pending = usage.pending == true
+            let share = !pending && usage.size > 0 ? Double(usage.used) / Double(usage.size) : 0
+            let percent = Int((share * 100).rounded())
+            Button {
+              model.infoOpen = true
+            } label: {
+              HStack(spacing: 5) {
+                ContextPie(share: share, size: 15)
+                Text(verbatim: pending ? "\u{2014}" : "\(percent)%")
+                  .monospacedDigit()
+                  .lineLimit(1)
+              }
+              .frame(minHeight: 34)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(3)
+            .accessibilityLabel(
+              pending ? Text("Context \u{00B7} waiting for next reply") : Text("Context \(percent)% used")
+            )
+            .accessibilityHint("Opens what fills the context")
+          }
         }
       }
-      .opacity(connected ? 1 : 0.45)
+      .layoutPriority(ComposerTrayPlaceLayout.metricsPriority)
     }
   }
 
@@ -859,8 +1002,8 @@ struct ComposerArea: View {
   /// what the next message costs; it never stands in the way of Send.
   private var cachePopShown: Bool {
     // A failure says its own pop in the same place.
-    guard !cachePopDismissed, !running, !model.draft.isEmpty, model.actionFailure == nil, let expiry = cacheExpiry,
-      !expiry.estimate
+    guard !cachePopDismissed, !running, !model.draft.isEmpty, model.actionFailure == nil,
+      let expiry = cacheSnapshot.expiry, !expiry.estimate
     else {
       return false
     }
@@ -876,11 +1019,11 @@ struct ComposerArea: View {
     if model.switchingTo == nil, let resetsAt = LimitReachedNotice.limit(model, session)?.resetsAt {
       return "Limit resets at \(UsageFormat.reset(resetsAt))"
     }
+    if running { return steersByDefault ? "Send into this turn" : "Queue a message" }
     if session.origin == .botMain, let bot = currentBot {
       return bot.handle.isEmpty ? "Message \(bot.name)…" : "Message \(bot.name) (@\(bot.handle))…"
     }
     if session.origin == .task { return "Reply… the flow moves on when it reports" }
-    if running { return "Queue a message" }
     // A task this session's workflow card started runs on its own.
     if SuggestionCards.of(model.host, session: model.id).runningTask != nil {
       return "Keep chatting; this doesn’t change the task"
@@ -1083,9 +1226,22 @@ struct AttachMenu: View {
   var sideChat: (() -> Void)?
   /// Opens New session's Workflow sheet; nil elsewhere.
   var workflow: (() -> Void)?
+  /// Opens Bot quick dispatch from a Bot main conversation; nil elsewhere.
+  var quickDispatch: (() -> Void)?
 
   var body: some View {
     Menu {
+      if let quickDispatch {
+        Section {
+          Button(action: quickDispatch) {
+            Label {
+              Text("Quick dispatch")
+            } icon: {
+              Image(icon: .bolt)
+            }
+          }
+        }
+      }
       Section {
         Button(action: choosePhotos) {
           Label {

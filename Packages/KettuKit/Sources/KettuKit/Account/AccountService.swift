@@ -7,6 +7,8 @@ public struct AccountService: Sendable {
   /// The project's website and its API.
   public static let production = URL(string: "https://www.kettu.sh")!
   public static let clientId = "kettu-ios"
+  /// 独立 daemon 凭证对应的 OAuth client_id。
+  public static let daemonClientId = "kettu-daemon"
   /// Where the website hands the sign-in back, which the system gives the app.
   public static let callbackScheme = "com.sturgeon74.kettucustom.ios"
   public static let redirectURI = "com.sturgeon74.kettucustom.ios:/signin/callback"
@@ -81,6 +83,48 @@ public struct AccountService: Sendable {
       form: ["token": refreshToken, "token_type_hint": "refresh_token", "client_id": Self.clientId])
   }
 
+  /// 回收已代签发但未成功挂载到 daemon 的 refresh token，释放设备额度。
+  public func revokeDaemon(_ refreshToken: String) async throws {
+    _ = try await request(
+      "/api/oauth/revoke",
+      form: ["token": refreshToken, "token_type_hint": "refresh_token", "client_id": Self.daemonClientId])
+  }
+
+  /// 使用当前已登录账号为目标未登录 daemon 代签发独立凭证。
+  public func delegateDaemon(
+    _ accessToken: String,
+    clientInfo: DaemonClientInfo,
+    mode: DaemonDelegationMode = .new
+  ) async throws -> DelegatedDaemon {
+    var request = URLRequest(url: base.appending(path: "api/v1/me/clients/daemon"))
+    request.httpMethod = "POST"
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let payload: JSONValue = .object([
+      "client_info": clientInfo.jsonObject,
+      "mode": .string(mode.rawValue),
+    ])
+    request.httpBody = try JSONEncoder().encode(payload)
+    guard let body = try await send(request, path: "/api/v1/me/clients/daemon"),
+      let familyId = body["familyId"]?.stringValue, !familyId.isEmpty,
+      let refreshToken = body["refresh_token"]?.stringValue, !refreshToken.isEmpty,
+      let accountObj = body["account"],
+      let accountId = accountObj["id"]?.stringValue, !accountId.isEmpty,
+      let email = accountObj["email"]?.stringValue, !email.isEmpty,
+      let subscription = body["subscription"]?["status"]?.stringValue, !subscription.isEmpty
+    else { throw unexpected("/api/v1/me/clients/daemon") }
+    let nameVal = accountObj["name"]
+    let avatarVal = accountObj["avatarUrl"]
+    let name = nameVal?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    let avatarURL = avatarVal?.stringValue.flatMap { $0.isEmpty ? nil : URL(string: $0, relativeTo: base)?.absoluteURL }
+    return DelegatedDaemon(
+      familyId: familyId,
+      refreshToken: refreshToken,
+      account: AccountProfile(id: accountId, email: email, name: name, avatarURL: avatarURL),
+      subscription: subscription
+    )
+  }
+
   /// The account the access token belongs to, its plan and what it uses, the plan's name in
   /// `language`.
   public func me(_ accessToken: String, language: String) async throws -> AccountReading {
@@ -109,6 +153,16 @@ public struct AccountService: Sendable {
     request.httpMethod = "DELETE"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     _ = try await send(request, path: "/api/v1/me/clients")
+  }
+
+  /// Updates the current signed-in client's metadata (name, version, os, arch, deviceId) in place.
+  public func updateCurrentClient(_ accessToken: String, client: AccountClientInfo) async throws {
+    var request = URLRequest(url: base.appending(path: "api/v1/me/clients/current"))
+    request.httpMethod = "PATCH"
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONEncoder().encode(client.patchObject)
+    _ = try await send(request, path: "/api/v1/me/clients/current")
   }
 
   /// A relay token for the access token: only the relays take it, and only for about an hour, so
@@ -210,7 +264,9 @@ public struct AccountService: Sendable {
     let message = body?["error_description"]?.stringValue ?? body?["message"]?.stringValue ?? code
     throw AccountServiceError(
       code: code, message: message, status: response.statusCode,
-      reason: body?["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+      reason: body?["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
+      devices: body?["devices"]?.intValue,
+      maxDevices: body?["maxDevices"]?.intValue)
   }
 
   private func unexpected(_ path: String) -> AccountServiceError {
@@ -271,12 +327,20 @@ public struct AccountServiceError: Error, Hashable, Sendable, LocalizedError {
   public var status: Int
   /// Why `invalid_grant` signed the client out, when the service says.
   public var reason: String?
+  /// 当返回 `device_limit` 时附带的当前已用设备数。
+  public var devices: Int?
+  /// 当返回 `device_limit` 时附带的套餐允许上限。
+  public var maxDevices: Int?
 
-  public init(code: String, message: String, status: Int, reason: String? = nil) {
+  public init(
+    code: String, message: String, status: Int, reason: String? = nil, devices: Int? = nil, maxDevices: Int? = nil
+  ) {
     self.code = code
     self.message = message
     self.status = status
     self.reason = reason
+    self.devices = devices
+    self.maxDevices = maxDevices
   }
 
   public var errorDescription: String? { message }
@@ -294,8 +358,10 @@ public struct AccountClientInfo: Hashable, Sendable {
   public var os: String
   public var arch: String
   public var version: String?
+  /// Optional stable installation identifier used to deduplicate re-sign-ins from this device.
+  public var deviceId: String?
 
-  public init(name: String, os: String, arch: String, version: String?) {
+  public init(name: String, os: String, arch: String, version: String?, deviceId: String? = nil) {
     let cut = { (text: String, max: Int) in
       let trimmed = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(max))
       return trimmed.isEmpty ? "unknown" : trimmed
@@ -304,14 +370,40 @@ public struct AccountClientInfo: Hashable, Sendable {
     self.os = cut(os, 40)
     self.arch = cut(arch, 40)
     self.version = version.map { String($0.prefix(40)) }
+    self.deviceId = Self.normalizedDeviceId(deviceId)
+  }
+
+  /// Validates the installation identifier format accepted by the account service.
+  public static func normalizedDeviceId(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+      (16...64).contains(trimmed.utf8.count),
+      trimmed.utf8.allSatisfy({
+        $0 == 0x2d || $0 == 0x5f || (0x30...0x39).contains($0) || (0x41...0x5a).contains($0)
+          || (0x61...0x7a).contains($0)
+      })
+    else { return nil }
+    return trimmed
   }
 
   /// `client_info` as the website and the service read it, of the kind `ios`.
   var json: String {
-    let value: JSONValue = [
+    var object: JSONObject = [
       "kind": "ios", "name": .string(name), "os": .string(os), "arch": .string(arch),
       "version": version.map(JSONValue.string) ?? .null,
     ]
-    return (try? String(decoding: JSONEncoder().encode(value), as: UTF8.self)) ?? "{}"
+    if let deviceId { object["device_id"] = .string(deviceId) }
+    return (try? String(decoding: JSONEncoder().encode(JSONValue.object(object)), as: UTF8.self)) ?? "{}"
+  }
+
+  /// JSON body for `PATCH /api/v1/me/clients/current`.
+  var patchObject: JSONValue {
+    var object: JSONObject = [
+      "name": .string(String(name.prefix(64))),
+      "os": .string(os),
+      "arch": .string(arch),
+    ]
+    if let version, !version.isEmpty { object["version"] = .string(version) }
+    if let deviceId { object["deviceId"] = .string(deviceId) }
+    return .object(object)
   }
 }

@@ -36,16 +36,23 @@ struct LimitRing: View {
   var level: PlanLimit.Level?
   var size: CGFloat = 16
   var width: CGFloat?
+  var showRemaining = false
 
-  init(percent: Int, level: PlanLimit.Level? = nil, size: CGFloat = 16, width: CGFloat? = nil) {
+  init(
+    percent: Int, level: PlanLimit.Level? = nil, size: CGFloat = 16, width: CGFloat? = nil,
+    showRemaining: Bool = false
+  ) {
     self.percent = percent
     self.level = level
     self.size = size
     self.width = width
+    self.showRemaining = showRemaining
   }
 
-  init(window: CardWindow, size: CGFloat = 16, width: CGFloat? = nil) {
-    self.init(percent: window.reached ? 100 : window.percent, level: window.level, size: size, width: width)
+  init(window: CardWindow, size: CGFloat = 16, width: CGFloat? = nil, showRemaining: Bool = false) {
+    self.init(
+      percent: window.reached ? 100 : window.percent, level: window.level, size: size, width: width,
+      showRemaining: showRemaining)
   }
 
   var body: some View {
@@ -56,7 +63,8 @@ struct LimitRing: View {
       case .warn: Palette.limitWarn
       case .bad: Palette.limitBad
       }
-    ProgressRing(share: Double(percent) / 100, color: color, size: size, width: width)
+    let display = showRemaining ? max(0, 100 - min(100, max(0, percent))) : min(100, max(0, percent))
+    ProgressRing(share: Double(display) / 100, color: color, size: size, width: width)
   }
 }
 
@@ -66,12 +74,13 @@ struct PlanRings: View {
   var size: CGFloat = 56
   var stroke: CGFloat = 5
   var gap: CGFloat = 2.5
+  var showRemaining = false
 
   var body: some View {
     ZStack {
       ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
         let inset = CGFloat(index) * (stroke + gap)
-        LimitRing(window: window, size: size - inset * 2, width: stroke)
+        LimitRing(window: window, size: size - inset * 2, width: stroke, showRemaining: showRemaining)
       }
     }
     .frame(width: size, height: size)
@@ -93,28 +102,137 @@ enum PlanPhase {
   }
 }
 
-/// A plan's progress, a blue ring of the steps done; gray once the turn ended short of it. The
-/// n/m beside it is the caller's.
 struct PlanProgressRing: View {
-  /// The share of steps done.
-  let done: Double
-  var phase: PlanPhase = .running
-  var size: CGFloat = 15
-
-  init(items: [PlanItem], phase: PlanPhase = .running, size: CGFloat = 15) {
-    done = Double(items.count { $0.status == .completed }) / Double(max(items.count, 1))
-    self.phase = phase
-    self.size = size
+  private enum Segment {
+    case done, active, todo
   }
 
-  init(done: Int, total: Int, size: CGFloat = 15) {
-    self.done = Double(done) / Double(max(total, 1))
+  private let segments: [Segment]
+  private let phase: PlanPhase
+  private let size: CGFloat
+  private let width: CGFloat?
+  private let accented: Bool
+  private let track: Color
+
+  init(
+    items: [PlanItem],
+    phase: PlanPhase = .running,
+    size: CGFloat = 15,
+    width: CGFloat? = nil,
+    accented: Bool = false,
+    track: Color = Palette.ringTrack
+  ) {
+    let activeIndex: Int? =
+      phase == .ended
+      ? nil
+      : (items.firstIndex { $0.status == .inProgress } ?? items.firstIndex { $0.status == .pending })
+    if items.isEmpty {
+      segments = [.todo]
+    } else {
+      segments = items.enumerated().map { index, item in
+        if item.status == .completed { return .done }
+        if index == activeIndex { return .active }
+        return .todo
+      }
+    }
+    self.phase = phase
     self.size = size
+    self.width = width
+    self.accented = accented
+    self.track = track
+  }
+
+  init(
+    done: Int,
+    total: Int,
+    currentStep: Int? = nil,
+    phase: PlanPhase = .running,
+    size: CGFloat = 15,
+    width: CGFloat? = nil,
+    accented: Bool = false,
+    track: Color = Palette.ringTrack
+  ) {
+    let count = max(total, 1)
+    let clampedDone = min(max(done, 0), count)
+    let activeIndex: Int?
+    if phase == .ended || clampedDone >= count {
+      activeIndex = nil
+    } else if let currentStep {
+      activeIndex = min(max(currentStep - 1, clampedDone), count - 1)
+    } else {
+      activeIndex = clampedDone
+    }
+    segments = (0..<count).map { index in
+      if index < clampedDone { return .done }
+      if index == activeIndex { return .active }
+      return .todo
+    }
+    self.phase = phase
+    self.size = size
+    self.width = width
+    self.accented = accented
+    self.track = track
+  }
+
+  private var allDone: Bool {
+    !segments.isEmpty && segments.allSatisfy { $0 == .done }
+  }
+
+  private func segmentColor(_ segment: Segment) -> Color {
+    if accented {
+      switch segment {
+      case .done: return .primary
+      case .active: return .primary.opacity(0.48)
+      case .todo: return .primary.opacity(0.20)
+      }
+    }
+    if phase == .ended && !allDone {
+      return segment == .done ? Palette.ink3 : track
+    }
+    switch segment {
+    case .done: return Palette.ok
+    case .active: return Palette.paneAgent
+    case .todo: return track
+    }
   }
 
   var body: some View {
-    ProgressRing(
-      share: max(done, 0.04), color: phase == .ended && done < 1 ? Palette.ink3 : Palette.control, size: size)
+    let line = width ?? max(2, size / 7)
+    let count = max(segments.count, 1)
+    let step = 1.0 / Double(count)
+    let circumference = Double.pi * Double(max(1, size - line))
+    let segArc = circumference / Double(count)
+    let segmented = count >= 2 && count <= 12 && segArc >= Double(line) + 2.0
+    let gap = segmented ? min(Double(line + 1.5) / circumference, step * 0.42) : 0
+
+    ZStack {
+      if count == 1 {
+        Circle()
+          .stroke(segmentColor(segments[0]), lineWidth: line)
+      } else if segmented {
+        ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+          let from = Double(index) * step + gap / 2
+          let to = Double(index + 1) * step - gap / 2
+          Circle()
+            .trim(from: from, to: to)
+            .stroke(segmentColor(segment), style: StrokeStyle(lineWidth: line, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+        }
+      } else {
+        Circle().stroke(segmentColor(.todo), lineWidth: line)
+        ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+          if segment != .todo {
+            Circle()
+              .trim(from: Double(index) * step, to: Double(index + 1) * step)
+              .stroke(segmentColor(segment), style: StrokeStyle(lineWidth: line, lineCap: .butt))
+              .rotationEffect(.degrees(-90))
+          }
+        }
+      }
+    }
+    .padding(line / 2)
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
   }
 }
 

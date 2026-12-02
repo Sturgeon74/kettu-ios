@@ -10,6 +10,7 @@ struct NewSubSessionPage: View {
   let parentId: String
   @Environment(AppModel.self) private var app
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
   @State private var prompt = ""
   @State private var agentId: String?
   @State private var values: [String: ConfigValue] = [:]
@@ -21,6 +22,7 @@ struct NewSubSessionPage: View {
   @State private var area: CGRect = .zero
   @State private var controlTop: CGFloat = 0
   @State private var safeTop: CGFloat?
+  @State private var keyboard = KeyboardInsetObserver()
   @State private var drafts: DraftAttachments?
   @State private var choosingPhotos = false
   @State private var takingPhoto = false
@@ -72,19 +74,27 @@ struct NewSubSessionPage: View {
       .padding(.bottom, 24)
     }
     .scrollDismissesKeyboard(.interactively)
+    .onScrollPhaseChange { _, phase in
+      if phase == .idle { keyboard.reconcileIfNeeded() }
+    }
     .listGround()
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      composer
-        .background {
-          let ground = Palette.app
-          LinearGradient(
-            stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.3)],
-            startPoint: .top, endPoint: .bottom
-          )
-          .padding(.top, -24)
-          .ignoresSafeArea(edges: .bottom)
-        }
+      VStack(spacing: 0) {
+        composer
+          .background {
+            let ground = Palette.app
+            LinearGradient(
+              stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.3)],
+              startPoint: .top, endPoint: .bottom
+            )
+            .padding(.top, -24)
+            .ignoresSafeArea(edges: .bottom)
+          }
+        KeyboardInsetSpacer(observer: keyboard)
+      }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+    .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .kettuNavigationTitle(Text("New sub-session"), subtitle: parent.map { Text("of \($0.shownTitle) (parent)") })
     .navigationBarTitleDisplayMode(.inline)
     .measureMenuSafeTop($safeTop)
@@ -132,7 +142,8 @@ struct NewSubSessionPage: View {
           AttachmentTray(attachments: drafts).padding(.horizontal, 8)
         }
         PlainTextEditor(
-          placeholder: "What should it do?", text: $prompt, lines: 2...6, isFocused: $focused, style: .callout
+          placeholder: "What should it do?", text: $prompt, lines: 2...6, isFocused: $focused, style: .callout,
+          returnToSend: returnToSend, canSubmit: canStart, onSubmit: start
         )
         .padding(.horizontal, 8)
         controls
@@ -159,8 +170,14 @@ struct NewSubSessionPage: View {
     .coordinateSpace(.named(ComposerCard.space))
     .onGeometryChange(for: CGRect.self) {
       $0.frame(in: .global)
-    } action: {
-      area = $0
+    } action: { frame in
+      if abs(area.origin.x - frame.origin.x) > 0.5
+        || abs(area.origin.y - frame.origin.y) > 0.5
+        || abs(area.width - frame.width) > 0.5
+        || abs(area.height - frame.height) > 0.5
+      {
+        area = frame
+      }
     }
     .overlay(alignment: .bottom) { cardLayer }
     .keyboardAway(while: card == .model, focused: $focused)

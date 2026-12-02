@@ -1,43 +1,112 @@
 import KettuKit
 import SwiftUI
 
-/// The prompt cache in the tray: nothing while it is warm, its last minutes counted down, then
-/// Expired, in the warning orange.
-struct CacheTrayTimer: View {
-  let expiry: CacheExpiry
+/// Drives a low-overhead live clock for prompt cache countdowns: zero timers when there is no
+/// fixed expiry or once it has expired, coarse ticks above 5 minutes, and 1-second ticks during
+/// the final 5-minute countdown.
+struct PromptCacheClock<Content: View>: View {
+  let expiry: CacheExpiry?
+  @ViewBuilder let content: (Double) -> Content
+  @State private var nowMs = Date.now.timeIntervalSince1970 * 1000
 
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { context in
-      let now = context.date.timeIntervalSince1970 * 1000
-      switch expiry.phase(now: now) {
-      case .ending:
-        HStack(spacing: 4) {
-          Image(icon: .timer).font(Typography.icon(12))
-          Text(verbatim: CacheTrayTimer.left((expiry.expiresAt ?? now) - now)).monospacedDigit().lineLimit(1)
+    content(nowMs)
+      .task(id: expiry) {
+        nowMs = Date.now.timeIntervalSince1970 * 1000
+        guard let expiry else { return }
+        while !Task.isCancelled {
+          let current = Date.now.timeIntervalSince1970 * 1000
+          nowMs = current
+          guard let waitMs = expiry.nextTickDelayMs(now: current) else { break }
+          do {
+            try await Task.sleep(for: .milliseconds(Int64(waitMs.rounded(.up))))
+          } catch {
+            break
+          }
         }
-        .foregroundStyle(Palette.warning)
-        .padding(.trailing, 6)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("Prompt cache ends soon"))
-      case .expired where !expiry.estimate:
-        HStack(spacing: 4) {
-          Image(icon: .timer).font(Typography.icon(12))
-          Text("Expired").lineLimit(1)
-        }
-        .foregroundStyle(Palette.warning)
-        .padding(.trailing, 6)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("Prompt cache expired"))
-      default:
-        EmptyView()
       }
+  }
+}
+
+struct CacheTrayIndicator: View {
+  let snapshot: PromptCacheSnapshot
+  let running: Bool
+  let nowMs: Double
+  let openInfo: () -> Void
+
+  static func showsAlert(snapshot: PromptCacheSnapshot, running: Bool, nowMs: Double) -> Bool {
+    guard !running else { return false }
+    if let phase = snapshot.expiry?.phase(now: nowMs), phase == .ending || phase == .expired {
+      return true
+    }
+    return snapshot.drop != nil
+  }
+
+  var body: some View {
+    if Self.showsAlert(snapshot: snapshot, running: running, nowMs: nowMs) {
+      let expiry = snapshot.expiry
+      let phase = expiry?.phase(now: nowMs)
+      let isExpiryAlert = phase == .ending || phase == .expired
+      let icon: ImageResource = isExpiryAlert ? .timer : .database
+
+      Button(action: openInfo) {
+        HStack(spacing: 3.5) {
+          Image(icon: icon)
+            .font(Typography.icon(12))
+          alertText(expiry: expiry, phase: phase)
+            .font(.system(size: 12, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+        }
+        .foregroundStyle(Palette.warning)
+        .fixedSize()
+        .frame(minHeight: 34)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(accessibilityLabel)
+      .accessibilityHint(Text("Opens prompt cache and context details"))
     }
   }
 
-  /// "4:12" in minutes and seconds.
-  static func left(_ ms: Double) -> String {
-    let seconds = max(0, Int((ms / 1000).rounded(.up)))
-    return String(format: "%d:%02d", seconds / 60, seconds % 60)
+  @ViewBuilder
+  private func alertText(expiry: CacheExpiry?, phase: CacheExpiry.Phase?) -> some View {
+    if let expiry, phase == .expired {
+      Text("Expired")
+    } else if let expiry, phase == .ending {
+      let rawTime = PromptCacheFormatting.countdown(expiry.remainingMs(now: nowMs))
+      Text(verbatim: expiry.estimate ? "~\(rawTime)" : rawTime)
+    } else if let hit = snapshot.hit {
+      Text(verbatim: "\(hit.percent)%")
+    } else if let drop = snapshot.drop {
+      Text(verbatim: "\(min(100, max(0, Int((drop.currentShare * 100).rounded()))))%")
+    }
+  }
+
+  private var accessibilityLabel: Text {
+    if let expiry = snapshot.expiry {
+      let phase = expiry.phase(now: nowMs)
+      if phase == .expired {
+        let status = expiry.estimate ? String(localized: "Probably expired") : String(localized: "Expired")
+        return Text("Prompt cache: \(status)")
+      }
+      let rawTime = PromptCacheFormatting.countdown(expiry.remainingMs(now: nowMs))
+      let timeText = expiry.estimate ? "~\(rawTime)" : rawTime
+      if let hit = snapshot.hit {
+        let hitAndTime = String(localized: "\(hit.percent)% hit \u{00B7} \(timeText)")
+        return Text("Prompt cache: \(hitAndTime)")
+      }
+      return Text("Prompt cache: \(timeText)")
+    }
+    if let hit = snapshot.hit {
+      return Text("Prompt cache: \(hit.percent)% hit")
+    }
+    if let drop = snapshot.drop {
+      let percent = min(100, max(0, Int((drop.currentShare * 100).rounded())))
+      return Text("Prompt cache: \(percent)% hit")
+    }
+    return Text("Prompt cache")
   }
 }
 
@@ -45,12 +114,18 @@ struct CacheTrayTimer: View {
 /// and a cross that puts it away.
 struct CacheExpiredPop: View {
   let tokens: Int
+  var estimate = false
   let close: () -> Void
 
   var body: some View {
     ComposerPop(
-      icon: .timer, tint: Palette.warning, title: Text("Prompt cache expired"),
-      text: Text("The next message reads about \(UsageFormat.count(tokens)) tokens again at full price."),
+      icon: .timer,
+      tint: Palette.warning,
+      title: estimate ? Text("Prompt cache probably expired") : Text("Prompt cache expired"),
+      text: estimate
+        ? Text(
+          "If it has expired, the next message reads about \(UsageFormat.count(tokens)) tokens again at full price.")
+        : Text("The next message reads about \(UsageFormat.count(tokens)) tokens again at full price."),
       close: close)
   }
 }

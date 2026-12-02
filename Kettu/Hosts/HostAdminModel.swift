@@ -7,7 +7,11 @@ import SwiftUI
 /// host's events, so a change made on any device of the owner's shows here at once.
 @Observable
 final class HostAdminModel {
-  private(set) var settings: HostSettings?
+  private(set) var settings: HostSettings? {
+    didSet {
+      if let settings { host?.setCloudEnabled(settings.cloudEnabled) }
+    }
+  }
   private(set) var remote: RemoteAccessStatus?
   private(set) var details: HostDetails?
   /// 追踪远程更新的全生命周期状态、点击瞬时态以及重启安装期间的断连重连和解。
@@ -37,6 +41,9 @@ final class HostAdminModel {
   private(set) var pairingCode: Int?
   /// How that code is going; nil until the host first says.
   private(set) var pairing: HostPairing?
+
+  /// Callback notified whenever the host reports a new update status, used by fleet orchestration.
+  @ObservationIgnored var onUpdateStatusChanged: ((HostUpdateStatus) -> Void)?
 
   @ObservationIgnored private weak var host: HostModel?
   @ObservationIgnored private var following: Task<Void, Never>?
@@ -95,6 +102,7 @@ final class HostAdminModel {
         if readDetails.updates {
           let latest = try? await client.updateStatus()
           updateTracker.reconciledAfterReconnect(detailsVersion: readDetails.version, status: latest)
+          if let latest { onUpdateStatusChanged?(latest) }
         } else {
           updateTracker.reconciledAfterReconnect(detailsVersion: readDetails.version, status: nil)
         }
@@ -122,6 +130,7 @@ final class HostAdminModel {
     Task {
       if let latest = try? await client.updateStatus() {
         updateTracker.apply(status: latest)
+        onUpdateStatusChanged?(latest)
       }
     }
   }
@@ -131,7 +140,9 @@ final class HostAdminModel {
     case .settingsChanged(let settings): self.settings = settings
     case .remoteChanged(let status): remote = status
     case .sharingChanged(let status): sharing = status
-    case .updatesChanged(let status): updateTracker.apply(status: status)
+    case .updatesChanged(let status):
+      updateTracker.apply(status: status)
+      onUpdateStatusChanged?(status)
     case .pairing(let codeId, let state):
       heard[codeId] = state
       if pairingCode == codeId { pairing = state }

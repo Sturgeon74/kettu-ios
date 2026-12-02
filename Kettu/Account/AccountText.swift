@@ -80,6 +80,8 @@ extension AccountClient {
       }
     case .daemon: String(localized: "Kettu daemon")
     case .ios: String(localized: "Kettu for iOS")
+    case .android: String(localized: "Kettu for Android")
+    case .harmonyos: String(localized: "Kettu for HarmonyOS")
     case .web: String(localized: "Kettu on the web")
     case nil: os
     }
@@ -88,9 +90,7 @@ extension AccountClient {
   /// The computer's system, from the release it named; nil for a phone or a browser.
   var system: HostSystem? {
     guard isComputer else { return nil }
-    if os.hasPrefix("macOS") || os.hasPrefix("Darwin") { return .macOS }
-    if os.hasPrefix("Windows") { return .windows }
-    return .linux
+    return HostSystem(os) ?? .linux
   }
 
   /// The client as a host's icon draws it.

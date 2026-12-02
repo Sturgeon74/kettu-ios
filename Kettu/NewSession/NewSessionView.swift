@@ -57,7 +57,9 @@ struct NewSessionView: View {
   @State private var area: CGRect = .zero
   @State private var controlTop: CGFloat = 0
   @State private var safeTop: CGFloat?
+  @State private var keyboard = KeyboardInsetObserver()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
   /// The pictures and files for the first message, added on the host they were picked for.
   @State private var drafts: DraftAttachments?
   /// Whether the box is kept on this iPhone as New session's draft: from the start on a page
@@ -279,32 +281,46 @@ struct NewSessionView: View {
     }
     .defaultScrollAnchor(workflow == nil ? .top : .bottom)
     .scrollDismissesKeyboard(.interactively)
+    .onScrollPhaseChange { _, phase in
+      if phase == .idle { keyboard.reconcileIfNeeded() }
+    }
     .listGround()
+    .allowsHitTesting(card == nil)
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      VStack(spacing: 10) {
-        if let host, noAgent {
-          AgentGuide(host: host) { route = $0 }
-        } else if app.star.shown(app) && prompt.isEmpty && (attachments?.isEmpty ?? true) {
-          StarLine()
-            .padding(.horizontal, 20)
-            .transition(.opacity.combined(with: .offset(y: 4)))
+      VStack(spacing: 0) {
+        VStack(spacing: 10) {
+          if let host, noAgent {
+            AgentGuide(host: host) { route = $0 }
+          } else if app.star.shown(app) && prompt.isEmpty && (attachments?.isEmpty ?? true) {
+            StarLine()
+              .padding(.horizontal, 20)
+              .transition(.opacity.combined(with: .offset(y: 4)))
+          }
+          composer
         }
-        composer
-      }
-      .background {
-        let ground = Palette.app
-        LinearGradient(
-          stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.3)],
-          startPoint: .top, endPoint: .bottom
-        )
-        .padding(.top, -24)
-        .ignoresSafeArea(edges: .bottom)
+        .background {
+          let ground = Palette.app
+          LinearGradient(
+            stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.3)],
+            startPoint: .top, endPoint: .bottom
+          )
+          .padding(.top, -24)
+          .ignoresSafeArea(edges: .bottom)
+        }
+        KeyboardInsetSpacer(observer: keyboard)
       }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+    .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .navigationTitle("New session")
     .navigationBarTitleDisplayMode(.inline)
     .measureMenuSafeTop($safeTop)
     .navigationDestination(item: $route) { RouteView(route: $0) }
+    .onChange(of: route) { _, next in if next != nil { card = nil } }
+    .onChange(of: openingFolder) { _, open in if open { card = nil } }
+    .onChange(of: choosingWorktree) { _, open in if open { card = nil } }
+    .onChange(of: choosingWorkflow) { _, open in if open { card = nil } }
+    .onDisappear { card = nil }
     .animation(.easeOut(duration: 0.2), value: prompt.isEmpty)
     .task { if app.star.shown(app) { await app.star.refresh(app) } }
     .onChange(of: prompt) { keepDraft() }
@@ -333,7 +349,8 @@ struct NewSessionView: View {
           AttachmentTray(attachments: attachments).padding(.horizontal, 8)
         }
         PlainTextEditor(
-          placeholder: "Describe a task…", text: $prompt, lines: 2...6, isFocused: $focused, style: .callout
+          placeholder: "Describe a task…", text: $prompt, lines: 2...6, isFocused: $focused, style: .callout,
+          returnToSend: returnToSend, canSubmit: canStart, onSubmit: start
         )
         .padding(.horizontal, 8)
         controls
@@ -358,8 +375,14 @@ struct NewSessionView: View {
     .coordinateSpace(.named(ComposerCard.space))
     .onGeometryChange(for: CGRect.self) {
       $0.frame(in: .global)
-    } action: {
-      area = $0
+    } action: { frame in
+      if abs(area.origin.x - frame.origin.x) > 0.5
+        || abs(area.origin.y - frame.origin.y) > 0.5
+        || abs(area.width - frame.width) > 0.5
+        || abs(area.height - frame.height) > 0.5
+      {
+        area = frame
+      }
     }
     .overlay(alignment: .bottom) { cardLayer }
     .keyboardAway(while: card == .model, focused: $focused)
@@ -482,6 +505,7 @@ struct NewSessionView: View {
         Color.clear
           .contentShape(Rectangle())
           .onTapGesture(perform: closeCard)
+          .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in closeCard() })
           .accessibilityHidden(true)
       }
       if card == .model, let agent, let host {

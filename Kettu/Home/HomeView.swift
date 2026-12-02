@@ -33,6 +33,8 @@ struct HomeView: View {
   @AppStorage("homeGrouping") private var grouping = HomeGrouping.status
   /// The project Recent shows, by path; empty for every project.
   @AppStorage("homeProject") private var projectFilter = ""
+  /// Tracks the latest selected child/sub-agent auto-expanded in project view so manual folds stick.
+  @State private var lastAutoExpanded: SessionRef?
 
   /// The computer the list is filtered to, while it is still paired.
   private var filtered: HostModel? { app.hostFilter.flatMap(app.host) }
@@ -103,12 +105,25 @@ struct HomeView: View {
       }
       .plainRow()
     }
-    // A folded parent's children take no room at all.
+    // Allow compact rows without forcing a minimum list row height.
     .environment(\.defaultMinListRowHeight, 0)
     .plainList()
     .contentMargins(.bottom, 24, for: .scrollContent)
     .modifier(HomeBars())
     .onChange(of: app.hostFilter) { projectFilter = "" }
+    .onChange(of: app.selection, initial: true) { _, selected in
+      guard grouping == .project else { return }
+      guard let selected else {
+        lastAutoExpanded = nil
+        return
+      }
+      guard selected != lastAutoExpanded else { return }
+      guard let host = app.host(selected.hostId), host.summaries[selected.sessionId] != nil else { return }
+      lastAutoExpanded = selected
+      if let rootId = SessionSubagents.rootParentId(of: selected.sessionId, in: host.summaries) {
+        app.folds.set(key: "\(host.id)/\(rootId)", open: true)
+      }
+    }
     .onAppear {
       onScreen = true
       covered = nil
@@ -145,8 +160,8 @@ struct HomeView: View {
         app.folds.set(node, open: !open)
       }
     }
-    if !node.children.isEmpty {
-      TreeKidsRow(node: node, open: open, views: views, runs: runs)
+    if open, !node.children.isEmpty {
+      TreeKidsRow(node: node, views: views, runs: runs)
     }
   }
 
@@ -320,7 +335,7 @@ struct HomeView: View {
 }
 
 /// Home's bars: the tabs' own top bar on iPhone; on iPad, where Home is the detail column, the
-/// navigation bar with the account and search.
+/// navigation bar with search and, when the split sidebar is collapsed, the account entry.
 private struct HomeBars: ViewModifier {
   @Environment(AppModel.self) private var app
   @Environment(\.inSplitLayout) private var inSplitLayout

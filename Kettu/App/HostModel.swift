@@ -21,6 +21,9 @@ final class HostModel: Identifiable {
   private(set) var features: Set<String> = []
   /// Whether the host lets this device use its terminal, as its owner set it.
   private(set) var terminalAllowed = false
+  /// Whether Kettu's cloud services are turned on for this host, read from `settings.get` and kept
+  /// current by `settings.changed`; defaults to `true` until a host reports otherwise.
+  private(set) var cloudEnabled = true
   /// Why the host last ended the connection, until it connects again.
   private(set) var closing: ClosingReason?
   /// What the host calls this device.
@@ -116,6 +119,15 @@ final class HostModel: Identifiable {
   /// no session's thread for them.
   private(set) var reportsRunState = false
   @ObservationIgnored private var task: Task<Void, Never>?
+  /// Active full reload triggered by a non-resumed connection; cancelled when a newer connect or disconnect occurs.
+  @ObservationIgnored private var reloadTask: Task<Void, Never>?
+  /// Monotonic counter invalidating stale reload tasks across rapid relay hops and reconnects.
+  @ObservationIgnored private var reloadGeneration = 0
+  /// Coalesces deferred off-screen thread release onto the next main-actor turn.
+  @ObservationIgnored private var pendingReleaseThreads = false
+  /// 存量未登录 daemon 后台静默补登任务与退避状态。
+  @ObservationIgnored private var daemonBackfillTask: Task<Void, Never>?
+  @ObservationIgnored private var daemonBackfillLimitHit = false
   @ObservationIgnored private var listeners: [UUID: AsyncStream<JSONValue>.Continuation] = [:]
   @ObservationIgnored private var followers: [UUID: AsyncStream<HostUpdate>.Continuation] = [:]
   @ObservationIgnored private var terminalFeed: AsyncStream<ChannelMessage>.Continuation?
@@ -360,7 +372,7 @@ final class HostModel: Identifiable {
     publish()
     screens.onUnwatch = { [weak self] sessionId in
       self?.sessionModels[sessionId]?.unwatched()
-      self?.releaseThreads()
+      self?.scheduleReleaseThreads()
     }
   }
 
@@ -552,9 +564,47 @@ final class HostModel: Identifiable {
   func stop() {
     task?.cancel()
     task = nil
+    reloadGeneration += 1
+    reloadTask?.cancel()
+    reloadTask = nil
+    sessionModels.values.forEach { $0.cancelOpening() }
+    daemonBackfillTask?.cancel()
+    daemonBackfillTask = nil
     terminalFeed?.finish()
     deviceFeed?.finish()
     if let remote { Task { await remote.stop() } }
+  }
+
+  /// 存量已配对但未登录账号的 daemon 在线后，后台静默以 existing 模式补登入账（超额不踢人、不断连）。
+  func maybeBackfillDaemonAccount() {
+    guard let remote, let app, state == .connected, !daemonBackfillLimitHit else { return }
+    guard daemonBackfillTask == nil else { return }
+    daemonBackfillTask = Task { [weak self] in
+      defer { self?.daemonBackfillTask = nil }
+      let backoffs: [Duration] = [.seconds(30), .seconds(120), .seconds(600), .seconds(3600)]
+      var attempt = 0
+      while !Task.isCancelled {
+        guard let self, let app = self.app, self.state == .connected, !self.daemonBackfillLimitHit else { return }
+        guard let snapshot = await remote.latestAttachSnapshot, app.needsDaemonAccountAttach(snapshot) else { return }
+        if attempt > 0 {
+          let wait = backoffs[min(attempt - 1, backoffs.count - 1)]
+          try? await Task.sleep(for: wait)
+          if Task.isCancelled { return }
+          guard self.state == .connected, !self.daemonBackfillLimitHit else { return }
+        }
+        guard let latest = await remote.latestAttachSnapshot, app.needsDaemonAccountAttach(latest) else { return }
+        switch await app.attachDaemonAccount(on: remote, snapshot: latest, mode: .existing) {
+        case .attached, .notNeeded, .otherAccount:
+          return
+        case .deviceLimit:
+          // 存量主机超额时本连接周期停止重试，保持连接不踢人
+          self.daemonBackfillLimitHit = true
+          return
+        case .failed:
+          attempt += 1
+        }
+      }
+    }
   }
 
   /// Top-level sessions that are not archived; sub-agents open from their parent's card, a
@@ -594,12 +644,24 @@ final class HostModel: Identifiable {
   }
 
   /// A screen showed the session or left it, which makes it the latest; the threads of sessions
-  /// left before the last few go.
+  /// left before the last few go on the next main-actor turn.
   func screenChanged(_ sessionId: String) {
     recentSessions.removeAll { $0 == sessionId }
     recentSessions.append(sessionId)
     if recentSessions.count > Self.keptThreads { recentSessions.removeFirst(recentSessions.count - Self.keptThreads) }
-    releaseThreads()
+    scheduleReleaseThreads()
+  }
+
+  /// Coalesces off-screen thread releases onto the next main-actor turn so UI transitions never
+  /// synchronously mutate unrelated `@Observable` session models inside SwiftUI/UIKit layout passes.
+  func scheduleReleaseThreads() {
+    guard !pendingReleaseThreads else { return }
+    pendingReleaseThreads = true
+    Task { [weak self] in
+      guard let self else { return }
+      self.pendingReleaseThreads = false
+      self.releaseThreads()
+    }
   }
 
   /// Lets go of the threads of the sessions no screen holds and the host does not send, but those
@@ -702,9 +764,10 @@ final class HostModel: Identifiable {
   func waitingBotWorkCount(for botId: String) -> Int {
     let allHosts = app?.hosts ?? [self]
     return allHosts.reduce(0) { total, host in
-      total + host.summaries.values.count {
-        $0.archivedAt == nil && $0.origin == .botWork && $0.bot?.botId == botId && $0.waits
-      }
+      total
+        + host.summaries.values.count {
+          $0.archivedAt == nil && $0.origin == .botWork && $0.bot?.botId == botId && $0.waits
+        }
     }
   }
 
@@ -833,21 +896,41 @@ final class HostModel: Identifiable {
     return result
   }
 
+  /// Dispatches a Bot work session to the Home Host or an authorized paired remote computer.
+  func dispatchBot(_ params: BotDispatchParams) async throws -> BotRequest {
+    let request = try await client.dispatchBot(params)
+    cache.apply(.botRequest(request))
+    saveLists()
+    return request
+  }
+
+  /// Detaches a Bot work session on this host and throws on failure so callers can show inline errors.
+  func detachBotSessionThrowing(_ sessionId: String) async throws -> Bool {
+    let ok = try await client.detachBotSession(sessionId)
+    if ok { await refreshBots() }
+    return ok
+  }
+
   func detachBotSession(_ sessionId: String) async -> Bool {
     do {
-      let ok = try await client.detachBotSession(sessionId)
-      if ok { await refreshBots() }
-      return ok
+      return try await detachBotSessionThrowing(sessionId)
     } catch {
       actionError = words(for: error)
       return false
     }
   }
 
+  /// Retries an offline-queued or failed Bot dispatch request and returns the updated request.
+  func retryBotRequest(_ requestId: String) async throws -> BotRequest {
+    let updated = try await client.retryPendingBotRequest(requestId)
+    cache.apply(.botRequest(updated))
+    saveLists()
+    return updated
+  }
+
   func retryPendingBotRequest(_ requestId: String) async {
     do {
-      let updated = try await client.retryPendingBotRequest(requestId)
-      cache.apply(.botRequest(updated))
+      _ = try await retryBotRequest(requestId)
     } catch {
       actionError = words(for: error)
     }
@@ -934,7 +1017,14 @@ final class HostModel: Identifiable {
         dropped()
         app?.pairingRequests.dropped(id)
       }
-      if state != .connected { viewers = [:] }
+      if state != .connected {
+        reloadGeneration += 1
+        reloadTask?.cancel()
+        reloadTask = nil
+        viewers = [:]
+        daemonBackfillTask?.cancel()
+        daemonBackfillTask = nil
+      }
       self.state = state
       createdAdmin?.connectionChanged(connected: state == .connected)
       terminalFeed?.yield(.state(state))
@@ -942,6 +1032,7 @@ final class HostModel: Identifiable {
       if state == .connected {
         closing = nil
         nextTry = nil
+        daemonBackfillLimitHit = false
         followers.values.forEach { $0.yield(resuming ? .resumed : .connected) }
         references.connected()
         load.connected()
@@ -949,8 +1040,9 @@ final class HostModel: Identifiable {
         app?.pairingRequests.connected(self)
         if !resuming {
           client.invalidateArtifactLists()
-          Task { await reload() }
+          startReload()
         }
+        maybeBackfillDaemonAccount()
         resuming = false
       }
     case .reach(let reach):
@@ -1017,7 +1109,10 @@ final class HostModel: Identifiable {
           case .activity, .comments: break
           }
         }
-        if let event = HostAdminEvent(json: json) { app?.pairingRequests.receive(event, from: self) }
+        if let event = HostAdminEvent(json: json) {
+          if case .settingsChanged(let settings) = event { setCloudEnabled(settings.cloudEnabled) }
+          app?.pairingRequests.receive(event, from: self)
+        }
         if let (sessionId, list) = SessionViewer.event(json) { viewers[sessionId] = list.isEmpty ? nil : list }
         if let state = GitHubStarState(event: json) { star = state }
         references.receive(json)
@@ -1059,11 +1154,35 @@ final class HostModel: Identifiable {
     return stream
   }
 
-  private func reload() async {
+  /// Updates cached host cloud availability from a settings read or live `settings.changed` event.
+  func setCloudEnabled(_ enabled: Bool) {
+    if cloudEnabled != enabled { cloudEnabled = enabled }
+  }
+
+  /// Refreshes the host's read-only `cloud.enabled` flag when connected.
+  func refreshCloudEnabled() async {
+    guard state.isConnected, let enabled = try? await client.cloudEnabled() else { return }
+    setCloudEnabled(enabled)
+  }
+
+  /// Starts a full reload for the latest connection, cancelling any superseded reload first.
+  private func startReload() {
+    reloadGeneration += 1
+    let generation = reloadGeneration
+    reloadTask?.cancel()
+    reloadTask = Task { [weak self] in
+      guard let self else { return }
+      await self.reload(generation: generation)
+      if self.reloadGeneration == generation { self.reloadTask = nil }
+    }
+  }
+
+  private func reload(generation: Int) async {
     // The sessions on screen are read beside the lists, not after them.
-    async let screensBack: Void = reopenScreens()
+    async let screensBack: Void = reopenScreens(generation: generation)
     do {
-      // 主机支持 `session-list-delta` 时：已有有效基线修订号则按 since=rev 拉增量，否则传 since=0 一次性获取初始全量与修订号。
+      // When the host supports `session-list-delta`, send the last revision when we already have a
+      // live baseline; otherwise pass since=0 to obtain the initial full list and revision.
       let supportsDelta = features.contains(sessionListDeltaFeature)
       let since: Int? =
         supportsDelta ? (hasLiveSessionSync && cache.loaded ? (cache.sessionsRevision ?? 0) : 0) : nil
@@ -1072,6 +1191,10 @@ final class HostModel: Identifiable {
       async let agents = client.agents()
       async let options = client.agentOptions()
       let lists = try await (sessions, projects, agents, options)
+      guard !Task.isCancelled, reloadGeneration == generation, state == .connected else {
+        await screensBack
+        return
+      }
       if let delta = lists.0.delta {
         cache.load(sessions: delta, projects: lists.1, agents: lists.2, agentOptions: lists.3)
       } else {
@@ -1084,17 +1207,28 @@ final class HostModel: Identifiable {
       } else if lists.0.delta?.full != false {
         reportsRunState = false
       }
-      // Apart, since older hosts have no tasks or Bots RPCs.
+      // Apart, since older hosts have no tasks, Bots, or cloud setting fields.
       async let tasksList = try? client.tasks()
       async let botsList = try? client.bots()
       async let targetsList = try? client.botTargets()
-      if let tasks = await tasksList { cache.load(tasks: tasks) }
-      if let bots = await botsList { cache.load(bots: bots) }
-      if let targets = await targetsList { botTargets = targets }
+      async let hostCloud = try? client.cloudEnabled()
+      let (tasks, bots, targets, cloud) = await (tasksList, botsList, targetsList, hostCloud)
+      guard !Task.isCancelled, reloadGeneration == generation, state == .connected else {
+        await screensBack
+        return
+      }
+      if let tasks { cache.load(tasks: tasks) }
+      if let bots { cache.load(bots: bots) }
+      if let targets { botTargets = targets }
+      if let cloud { setCloudEnabled(cloud) }
       cachedAt = nil
       listsDropped = false
       saveLists()
     } catch {
+      guard !Task.isCancelled, reloadGeneration == generation, state == .connected else {
+        await screensBack
+        return
+      }
       state = .unreachable
     }
     await screensBack
@@ -1102,7 +1236,8 @@ final class HostModel: Identifiable {
 
   /// Each session on screen is watched and read again, all in one round trip, the host hears which
   /// are in front, and each catches up on what it missed meanwhile.
-  private func reopenScreens() async {
+  private func reopenScreens(generation: Int) async {
+    guard !Task.isCancelled, reloadGeneration == generation, state == .connected else { return }
     let visible = screens.sessionIds
     for (id, model) in sessionModels where !visible.contains(id) {
       model.unwatched()
@@ -1110,12 +1245,12 @@ final class HostModel: Identifiable {
     let reopening = visible.compactMap { sessionModels[$0] }
     for model in reopening { model.reconnecting() }
     let snapshots = await screens.reconnected()
-    await withTaskGroup(of: Void.self) { group in
-      for model in reopening {
-        let snapshot = snapshots[model.id]
-        group.addTask { await model.reopened(snapshot) }
-      }
+    guard !Task.isCancelled, reloadGeneration == generation, state == .connected else { return }
+    let tasks = reopening.map { model in
+      let snapshot = snapshots[model.id]
+      return Task { await model.reopened(snapshot) }
     }
+    for task in tasks { await task.value }
   }
 }
 

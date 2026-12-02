@@ -70,6 +70,8 @@ final class AppModel {
   let star = StarPrompt()
   /// Requests of the account to join one of these computers, which this iPhone answers too.
   let pairingRequests = PairingRequests()
+  /// Coordinates one-click updates across all paired computers from this device.
+  let fleetUpdates = FleetUpdateModel()
   /// The note at the bottom of the screen, such as an archive the user can still undo.
   var toast: Toast?
   /// Where something shared from another app went, for the navigation to open and then clear.
@@ -147,7 +149,7 @@ final class AppModel {
   private var client: ClientInfo {
     ClientInfo(
       version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
-      platform: UIDevice.current.systemName.lowercased())
+      platform: UIDevice.current.canonicalPlatform)
   }
 
   init() {
@@ -204,6 +206,9 @@ final class AppModel {
         if status != .signingIn && id != accountId {
           accountId = id
           allHosts.forEach { host in Task { await host.remote?.accountChanged() } }
+        }
+        if now {
+          allHosts.forEach { $0.maybeBackfillDaemonAccount() }
         }
         // In the background the first return to the foreground reads it.
         if signedIn == nil && now && foreground { await account.refresh() }
@@ -393,6 +398,70 @@ final class AppModel {
       account: account.signedInId.read, cellularOnly: cellularOnly)
   }
 
+  /// 为未登录 daemon 代签发并挂载账号凭证的执行结果。
+  enum DaemonAttachOutcome {
+    case notNeeded
+    case attached(accountId: String)
+    case deviceLimit(devices: Int?, maxDevices: Int?)
+    case otherAccount
+    case failed
+  }
+
+  /// 判断当前客户端是否需要为目标未登录 daemon 代签发账号并纳入设备额度（纯自建中继豁免）。
+  func needsDaemonAccountAttach(_ snapshot: DaemonAttachSnapshot?) -> Bool {
+    guard !localMode, account.isSignedIn, let snapshot else { return false }
+    guard snapshot.account == nil else { return false }
+    guard snapshot.features.contains(accountAttachFeature) else { return false }
+    guard let daemon = snapshot.daemon, !daemon.ownRelayOnly else { return false }
+    return true
+  }
+
+  /// 为目标未登录 daemon 申请独立凭证并通过加密通道挂载；任一失败、并发撞车或取消场景均立即吊销 refresh token。
+  func attachDaemonAccount(
+    on channel: RemoteChannel,
+    snapshot: DaemonAttachSnapshot,
+    mode: DaemonDelegationMode
+  ) async -> DaemonAttachOutcome {
+    guard needsDaemonAccountAttach(snapshot), let daemon = snapshot.daemon else { return .notNeeded }
+    let delegated: DelegatedDaemon
+    do {
+      delegated = try await account.delegateDaemon(clientInfo: daemon.clientInfo, mode: mode)
+    } catch let error as AccountServiceError where error.code == "device_limit" {
+      return .deviceLimit(devices: error.devices, maxDevices: error.maxDevices)
+    } catch {
+      return .failed
+    }
+
+    var keepToken = false
+    defer {
+      if !keepToken {
+        account.revokeDaemonInBackground(delegated.refreshToken)
+      }
+    }
+
+    do {
+      let result = try await HostClient(channel: channel).accountAttach(delegated)
+      switch result.status {
+      case .attached:
+        keepToken = true
+        await channel.markDaemonAccountAttached(delegated.account.id)
+        Task { await account.refresh() }
+        return .attached(accountId: delegated.account.id)
+      case .alreadySignedIn:
+        if let existingAccount = result.accountId {
+          await channel.markDaemonAccountAttached(existingAccount)
+        }
+        return .notNeeded
+      case .otherAccount:
+        return .otherAccount
+      case .unsupported:
+        return .notNeeded
+      }
+    } catch {
+      return .failed
+    }
+  }
+
   /// Adds the host a pairing channel was welcomed by, in place of the one with its key, and goes on
   /// on that channel.
   func added(_ host: KnownHost, on channel: RemoteChannel) -> HostModel {
@@ -552,6 +621,7 @@ final class AppModel {
 
   /// Pushes a page on the stack in front.
   func open(_ route: AppRoute) {
+    computerMenu.close()
     // Dismiss any active keyboard before pushing so it does not linger over the pushed screen
     // or collide with SwiftUI keyboard safe-area layout when popping back.
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -560,16 +630,19 @@ final class AppModel {
 
   /// Pops the stack in front to its root.
   func popToRoot() {
+    computerMenu.close()
     paths[stack] = NavigationPath()
   }
 
   /// Opens New session: a pushed page on iPhone, a sheet over the page in front on iPad.
   func startNewSession(_ target: NewSessionTarget = NewSessionTarget()) {
+    computerMenu.close()
     if regular { newSession = target } else { open(.newSession(target)) }
   }
 
   /// Opens the session New session started, in place of New session itself.
   func openStarted(_ ref: SessionRef) {
+    computerMenu.close()
     prefetch(ref)
     if regular {
       newSession = nil
@@ -584,6 +657,7 @@ final class AppModel {
 
   /// Opens a session: beside the list on iPad, pushed on the section in front on iPhone.
   func open(_ ref: SessionRef, regular: Bool) {
+    computerMenu.close()
     prefetch(ref)
     if regular {
       paths[.sessions] = NavigationPath()
@@ -624,6 +698,7 @@ final class AppModel {
   func handle(_ url: URL, regular: Bool) {
     if openPairing(url) { return }
     guard url.scheme == "kettu", let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+    computerMenu.close()
     let query = Dictionary(
       (parts.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } },
       uniquingKeysWith: { a, _ in a })
@@ -657,6 +732,7 @@ final class AppModel {
   func openPairing(_ url: URL) -> Bool {
     guard url.scheme == "https", url.host() == "kettu.sh", url.path() == "/pair" || url.path().hasPrefix("/pair/")
     else { return false }
+    computerMenu.close()
     openedPairing = PairingStart(link: url.fragment().flatMap { $0.isEmpty ? nil : $0 })
     return true
   }
@@ -708,19 +784,23 @@ final class AppModel {
   }
 }
 
+extension UIDevice {
+  /// Canonical OS platform string reported in remote hellos, account client registration, and
+  /// problem reports (e.g. `"iOS 27.3"` or `"iPadOS 27.3"`).
+  var canonicalPlatform: String {
+    DevicePlatform.appleClient(
+      systemName: systemName, systemVersion: systemVersion, isPad: userInterfaceIdiom == .pad)
+  }
+}
+
 extension KnownHost {
   /// The host as the lists show it; the protocol does not say whether a Mac is a laptop.
   var info: HostInfo {
-    let system: String? =
-      switch platform {
-      case "darwin": "macOS"
-      case "win32": "Windows"
-      case "linux": "Linux"
-      default: platform
-      }
+    let system = platform.map(DevicePlatform.name).flatMap { $0.isEmpty ? nil : $0 }
+    let isLinux = platform.flatMap(DevicePlatform.family) == .linux
     let main = CloudServices.current.relay
     return HostInfo(
-      id: id, name: name, kind: platform == "linux" ? .server : .desktop, system: system, version: version,
+      id: id, name: name, kind: isLinux ? .server : .desktop, system: system, version: version,
       ownRelay: relay?.ownEndpoint(main: main)?.url)
   }
 }

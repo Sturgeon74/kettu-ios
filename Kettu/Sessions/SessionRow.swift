@@ -54,7 +54,7 @@ struct SessionRow: View {
         .accessibilityLabel(childrenOpen ? Text("Collapse") : Text("Expand"))
       }
     } extra: {
-      SessionFacts(host: host, summary: summary, folded: foldedChildren)
+      SessionFacts(host: host, summary: summary, folded: foldedChildren, compact: compact)
     }
     .padding(.horizontal, compact ? -24 : 0)
     .opacity(host.isOffline ? 0.45 : 1)
@@ -141,27 +141,29 @@ struct SessionMenuItems: View {
         }
       }
     }
-    Section {
-      Button {
-        Task {
-          if let id = await host.fork(summary.id) { opened?(id) }
-        }
-      } label: {
-        Label {
-          Text("Fork")
-        } icon: {
-          Image(icon: .branch)
-        }
-      }
-      if summary.parentId == nil {
+    if summary.origin != .subagent {
+      Section {
         Button {
-          app.archive(host, summary)
-          archived?()
+          Task {
+            if let id = await host.fork(summary.id) { opened?(id) }
+          }
         } label: {
           Label {
-            Text("Archive")
+            Text("Fork")
           } icon: {
-            Image(icon: .archive)
+            Image(icon: .branch)
+          }
+        }
+        if summary.parentId == nil {
+          Button {
+            app.archive(host, summary)
+            archived?()
+          } label: {
+            Label {
+              Text("Archive")
+            } icon: {
+              Image(icon: .archive)
+            }
           }
         }
       }

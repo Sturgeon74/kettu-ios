@@ -27,8 +27,10 @@ struct BotChatView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
 
   @State private var workbenchTab: BotWorkbenchSheet.Tab?
+  @State private var quickDispatchOpen = false
   @State private var projectsOpen = false
   @State private var editorOpen = false
   @State private var asks = PendingAsks()
@@ -43,6 +45,7 @@ struct BotChatView: View {
   @State private var firstComposerArea: CGRect = .zero
   @State private var firstControlTop: CGFloat = 0
   @State private var firstSafeTop: CGFloat?
+  @State private var firstKeyboard = KeyboardInsetObserver()
   @State private var pendingModel: PendingBotModel?
   @State private var modelSaveGeneration = 0
   @State private var modelSaveTask: Task<Void, Never>?
@@ -146,6 +149,7 @@ struct BotChatView: View {
               waitingCount: waitingWorkItems.count,
               activeWorkRequest: activeWorkRequest,
               onOpenInfo: { workbenchTab = .work },
+              onQuickDispatch: { quickDispatchOpen = true },
               onOpenProjects: { projectsOpen = true },
               onOpenActiveWork: { openActiveWork() },
               onTogglePause: { host.setBotPaused(bot.id, paused: !bot.paused) },
@@ -176,6 +180,18 @@ struct BotChatView: View {
           onDeleted: { dismiss() },
           onResetMain: { updated in activeSessionId = updated.mainSessionId }
         )
+      }
+    }
+    .sheet(isPresented: $quickDispatchOpen) {
+      if let bot {
+        BotQuickDispatchSheet(host: host, bot: bot) { request in
+          let place = request.projectName.isEmpty ? request.targetHostName : request.projectName
+          let message =
+            request.status == .queued
+            ? String(localized: "Queued for \(place)")
+            : String(localized: "Dispatched to \(place)")
+          app.toast = Toast(message: message) {}
+        }
       }
     }
     .sheet(isPresented: $projectsOpen) {
@@ -310,6 +326,9 @@ struct BotChatView: View {
       .frame(maxWidth: .infinity)
     }
     .scrollDismissesKeyboard(.interactively)
+    .onScrollPhaseChange { _, phase in
+      if phase == .idle { firstKeyboard.reconcileIfNeeded() }
+    }
     .background(Palette.app)
     .navigationBarTitleDisplayMode(.inline)
     .measureMenuSafeTop($firstSafeTop)
@@ -326,6 +345,7 @@ struct BotChatView: View {
           host: host,
           activeBadgeCount: max(bot.activeCount, waitingWorkItems.count),
           onOpenInfo: { workbenchTab = .work },
+          onQuickDispatch: { quickDispatchOpen = true },
           onOpenProjects: { projectsOpen = true },
           onEditBot: { editorOpen = true },
           onTogglePause: { host.setBotPaused(bot.id, paused: !bot.paused) },
@@ -334,26 +354,31 @@ struct BotChatView: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      Group {
-        if shouldShowApprovalDock {
-          approvalDock
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else {
-          firstComposerStack(bot)
+      VStack(spacing: 0) {
+        Group {
+          if shouldShowApprovalDock {
+            approvalDock
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          } else {
+            firstComposerStack(bot)
+          }
         }
-      }
-      .background {
-        LinearGradient(
-          stops: [
-            .init(color: Palette.app.opacity(0), location: 0),
-            .init(color: Palette.app, location: 0.3),
-          ], startPoint: .top, endPoint: .bottom
-        )
-        .padding(.top, -24)
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
+        .background {
+          LinearGradient(
+            stops: [
+              .init(color: Palette.app.opacity(0), location: 0),
+              .init(color: Palette.app, location: 0.3),
+            ], startPoint: .top, endPoint: .bottom
+          )
+          .padding(.top, -24)
+          .ignoresSafeArea(edges: .bottom)
+          .allowsHitTesting(false)
+        }
+        KeyboardInsetSpacer(observer: firstKeyboard)
       }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+    .background { KeyboardInsetAnchor(observer: firstKeyboard).ignoresSafeArea() }
   }
 
   /// First-message empty-state composer stack aligned with `ComposerArea` so sending the first
@@ -381,8 +406,14 @@ struct BotChatView: View {
     .coordinateSpace(.named(ComposerCard.space))
     .onGeometryChange(for: CGRect.self) {
       $0.frame(in: .global)
-    } action: {
-      firstComposerArea = $0
+    } action: { frame in
+      if abs(firstComposerArea.origin.x - frame.origin.x) > 0.5
+        || abs(firstComposerArea.origin.y - frame.origin.y) > 0.5
+        || abs(firstComposerArea.width - frame.width) > 0.5
+        || abs(firstComposerArea.height - frame.height) > 0.5
+      {
+        firstComposerArea = frame
+      }
     }
     .overlay(alignment: .bottom) { firstCardLayer(bot) }
     .keyboardAway(while: firstModelMenuOpen, focused: $firstFocused)
@@ -393,7 +424,8 @@ struct BotChatView: View {
     let reconnecting = host.state == .reconnecting || host.state == .connecting
     let trimmed = firstDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     let canSend = !trimmed.isEmpty && !sendingFirst && connected
-    let placeholderText: LocalizedStringResource = bot.handle.isEmpty
+    let placeholderText: LocalizedStringResource =
+      bot.handle.isEmpty
       ? "Message \(bot.name)…"
       : "Message \(bot.name) (@\(bot.handle))…"
     let agentId = firstAgentId(for: bot)
@@ -408,7 +440,10 @@ struct BotChatView: View {
               text: $firstDraft,
               lines: 2...6,
               isFocused: $firstFocused,
-              style: .callout
+              style: .callout,
+              returnToSend: returnToSend,
+              canSubmit: canSend,
+              onSubmit: { sendFirstMessage(bot: bot, text: trimmed) }
             )
           } else {
             Text("You can send when \(host.displayName) is back")
@@ -422,6 +457,15 @@ struct BotChatView: View {
 
         HStack(spacing: 6) {
           Menu {
+            Button {
+              quickDispatchOpen = true
+            } label: {
+              Label {
+                Text("Quick dispatch")
+              } icon: {
+                Image(icon: .bolt)
+              }
+            }
             Button {
               projectsOpen = true
             } label: {
@@ -458,6 +502,17 @@ struct BotChatView: View {
           .disabled(!connected)
           .opacity(connected ? 1 : 0.38)
           .accessibilityLabel("More actions")
+
+          Button {
+            quickDispatchOpen = true
+          } label: {
+            BotQuickDispatchChip()
+          }
+          .buttonStyle(ComposerChipStyle(filled: true))
+          .layoutPriority(1)
+          .disabled(!connected)
+          .opacity(connected ? 1 : 0.38)
+          .accessibilityLabel(Text("Quick dispatch"))
 
           Spacer(minLength: 0)
 
@@ -502,17 +557,12 @@ struct BotChatView: View {
       HostIcon(host.info, size: 14, relativeTo: .footnote)
         .overlay(alignment: .topTrailing) { ConnectionMark(signal: host.signal, size: 5).offset(x: 5, y: -3) }
         .padding(.trailing, 3)
-      Text(host.displayName)
+        .fixedSize()
+        .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
+      Text(verbatim: host.displayName)
         .lineLimit(1)
         .truncationMode(.tail)
-      if !connected && !reconnecting {
-        Text(verbatim: host.signal.name)
-          .foregroundStyle(
-            host.signal == .offline ? AnyShapeStyle(.tertiary) : AnyShapeStyle(host.signal.color)
-          )
-          .lineLimit(1)
-          .layoutPriority(1)
-      }
+        .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
       let projectsLabel = BotDisplay.projectsChipText(for: bot)
       Button {
         projectsOpen = true
@@ -526,9 +576,14 @@ struct BotChatView: View {
       .buttonStyle(.plain)
       .disabled(!connected)
       .padding(.leading, 8)
+      .layoutPriority(ComposerTrayPlaceLayout.botProjectsPriority)
       .accessibilityLabel(Text("Managed projects, \(projectsLabel)"))
-      Spacer(minLength: 4)
-        .layoutPriority(-1)
+      Spacer(minLength: 6)
+        .layoutPriority(ComposerTrayPlaceLayout.spacerPriority)
+      if !connected {
+        TrayConnectionBadge(signal: host.signal)
+          .layoutPriority(ComposerTrayPlaceLayout.connectionBadgePriority)
+      }
     }
   }
 
@@ -776,11 +831,37 @@ struct BotChatHeaderContext {
   let waitingCount: Int
   let activeWorkRequest: BotRequest?
   let onOpenInfo: () -> Void
+  let onQuickDispatch: () -> Void
   let onOpenProjects: () -> Void
   let onOpenActiveWork: () -> Void
   let onTogglePause: () -> Void
   let onArchiveDone: () -> Void
   let onEditBot: () -> Void
+}
+
+/// Adaptive composer chip label for opening the Bot quick-dispatch sheet without crowding narrow widths.
+struct BotQuickDispatchChip: View {
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 5) {
+        Image(icon: .bolt)
+          .font(Typography.icon(15, .medium))
+        Text("Quick dispatch")
+          .fontWeight(.medium)
+          .fixedSize()
+      }
+      HStack(spacing: 4) {
+        Image(icon: .bolt)
+          .font(Typography.icon(15, .medium))
+        Text("Dispatch")
+          .fontWeight(.medium)
+          .fixedSize()
+      }
+      Image(icon: .bolt)
+        .font(Typography.icon(16, .medium))
+    }
+    .foregroundStyle(Palette.ink)
+  }
 }
 
 /// Single-line live status strip floating above the composer while a Bot work session is active.
@@ -866,6 +947,7 @@ struct BotNavTrailingActions: View {
   let host: HostModel
   let activeBadgeCount: Int
   let onOpenInfo: () -> Void
+  var onQuickDispatch: (() -> Void)? = nil
   var onOpenProjects: (() -> Void)? = nil
   var onEditBot: (() -> Void)? = nil
   let onTogglePause: () -> Void
@@ -892,6 +974,12 @@ struct BotNavTrailingActions: View {
       .accessibilityLabel(Text("Bot workbench"))
 
       Menu {
+        if let onQuickDispatch {
+          Button(action: onQuickDispatch) {
+            Label("Quick dispatch", image: .bolt)
+          }
+          .disabled(!host.state.isConnected)
+        }
         Button(action: onOpenInfo) {
           Label("Workbench", image: .panel)
         }

@@ -117,7 +117,7 @@ final class SessionModel {
   var replyingInstead = false
   /// Asks the composer to take the keyboard, with the caret at the end; it clears it once done.
   var focusComposer = false
-  /// Session info's sheet, opened from the tray's context ring or the title menu.
+  /// Session info's sheet, opened from the tray's place/status items or the title menu.
   var infoOpen = false
   /// The side chat's sheet.
   var sideChatOpen = false
@@ -206,6 +206,8 @@ final class SessionModel {
   @ObservationIgnored private var awaitingSnapshot = false
   /// The snapshot being read, which another ask for one waits for.
   @ObservationIgnored private var opening: Task<Bool, Never>?
+  /// Monotonic counter invalidating superseded snapshot loads across rapid session switches and reconnects.
+  @ObservationIgnored private var readGeneration = 0
   /// The thread missed patches while no screen showed it, so it is read again before it is shown,
   /// and patches meanwhile are dropped.
   @ObservationIgnored private var needsRead = false
@@ -495,9 +497,9 @@ final class SessionModel {
   }
 
   func screenGone() {
-    screensAlive -= 1
+    screensAlive = max(0, screensAlive - 1)
     // After the update that let the screen go.
-    if screensAlive == 0 { Task { [weak self] in self?.host.releaseThreads() } }
+    if screensAlive == 0 { host.scheduleReleaseThreads() }
   }
 
   /// Lets the thread go, and the rows made of it, while no screen holds the session and the host
@@ -522,6 +524,7 @@ final class SessionModel {
 
   /// Drops the conversation, which the host no longer lets this device see.
   func forget(because reason: ClosingReason) {
+    cancelOpening()
     thread = nil
     threadChanged(.whole)
     cachedAt = nil
@@ -531,6 +534,14 @@ final class SessionModel {
     failure = reason.notice
   }
 
+  /// Cancels any in-flight snapshot read and invalidates its generation so stale responses are ignored.
+  func cancelOpening() {
+    readGeneration += 1
+    opening?.cancel()
+    opening = nil
+    awaitingSnapshot = false
+  }
+
   /// Watches and opens the session in one round trip, the watch first, so no batch after the
   /// snapshot is missed; earlier ones are dropped by seq. A thread kept from an earlier visit stays
   /// on screen meanwhile, though the batches that come now may be ahead of it. A thread still live
@@ -538,6 +549,7 @@ final class SessionModel {
   func load() async {
     if let opening {
       if await opening.value { return }
+      guard !Task.isCancelled else { return }
     } else if thread != nil, cachedAt == nil, !awaitingSnapshot, !needsRead, host.screens.isWatched(id) {
       return
     }
@@ -557,7 +569,10 @@ final class SessionModel {
   /// its way, as when a reconnect and the screen ask together, is waited for instead of asking
   /// again: its batches are checked by seq like any other.
   func open() async {
-    if let opening, await opening.value { return }
+    if let opening {
+      if await opening.value { return }
+      guard !Task.isCancelled else { return }
+    }
     await read { model in try await model.host.client.open(model.id) }
   }
 
@@ -574,33 +589,50 @@ final class SessionModel {
       await load()
       return
     }
-    if let opening, await opening.value { return }
+    if let opening {
+      if await opening.value { return }
+      guard !Task.isCancelled else { return }
+    }
     await read { _ in try snapshot.get() }
   }
 
   private func read(_ snapshot: @escaping (SessionModel) async throws -> SessionSnapshot?) async {
+    readGeneration += 1
+    let generation = readGeneration
+    opening?.cancel()
     awaitingSnapshot = true
-    let read = Task { await readSnapshot(snapshot) }
-    opening = read
-    _ = await read.value
-    if opening == read { opening = nil }
+    let task = Task { [weak self] in
+      guard let self else { return false }
+      return await self.readSnapshot(snapshot, generation: generation)
+    }
+    opening = task
+    _ = await task.value
+    if readGeneration == generation { opening = nil }
   }
 
   /// Whether a snapshot replaced the thread; nil from `read` means no screen shows the session any
   /// more, so it was not read.
-  private func readSnapshot(_ read: (SessionModel) async throws -> SessionSnapshot?) async -> Bool {
-    defer { awaitingSnapshot = false }
+  private func readSnapshot(
+    _ read: (SessionModel) async throws -> SessionSnapshot?, generation: Int
+  ) async -> Bool {
+    defer {
+      if readGeneration == generation { awaitingSnapshot = false }
+    }
     do {
       guard let snapshot = try await read(self) else {
+        guard !Task.isCancelled, readGeneration == generation else { return false }
         needsRead = true
         early = []
         return false
       }
+      guard !Task.isCancelled, readGeneration == generation else { return false }
       var thread = try await ThreadState.reading(snapshot)
+      guard !Task.isCancelled, readGeneration == generation else { return false }
       let held = early
       early = []
       seq = try thread.apply(held, after: snapshot.seq, partial: snapshot.older != nil)
-      // 快照到达后核对挂起中的乐观发送气泡：已被主机收录的自动去重结算，未收录的保持在末尾
+      // Reconcile pending optimistic bubbles against the authoritative snapshot so echoed messages
+      // settle cleanly without duplicates while unsent ones stay at the tail.
       optimisticSends.reconcileSnapshot(&thread, ownDeviceId: ownDeviceId)
       self.thread = thread
       threadChanged(.whole)
@@ -612,10 +644,14 @@ final class SessionModel {
       failure = nil
       host.saveThread(of: self)
       return true
+    } catch is CancellationError {
+      return false
     } catch is PatchGap {
+      guard !Task.isCancelled, readGeneration == generation else { return false }
       // A batch the host merged across the snapshot: start again from another one.
-      Task { await load() }
+      Task { [weak self] in await self?.load() }
     } catch {
+      guard !Task.isCancelled, readGeneration == generation else { return false }
       if needsRead { early = [] }
       if let words = host.words(for: error) { failure = words }
     }
@@ -680,7 +716,7 @@ final class SessionModel {
     }
     if needsRead { return }
     // A thread that is not live waits for the snapshot that replaces it, as no thread does.
-    guard thread != nil, cachedAt == nil else {
+    guard var current = thread, cachedAt == nil else {
       early.append(contentsOf: batches)
       return
     }
@@ -688,9 +724,11 @@ final class SessionModel {
     let interval = Signposts.session.beginInterval("Apply patches", id: Signposts.session.makeSignpostID())
     defer { Signposts.session.endInterval("Apply patches", interval) }
     do {
-      // 原地应用增量补丁并无感结算/原位替换匹配的乐观发送气泡，避免重复气泡与界面闪烁。
+      // Apply incremental patches onto a local copy before publishing so a throwing patch never
+      // leaves partial state behind and avoids force-unwrapping `thread`.
       let result = try optimisticSends.apply(
-        batches, after: seq, partial: older != nil, ownDeviceId: ownDeviceId, to: &thread!)
+        batches, after: seq, partial: older != nil, ownDeviceId: ownDeviceId, to: &current)
+      thread = current
       seq = result.lastSeq
       threadChanged(result.structural ? .whole : .entries(result.touchedIds))
       host.saveThread(of: self)
@@ -698,7 +736,7 @@ final class SessionModel {
       // A gap, as when something was dropped on the way, or a patch that does not apply: the
       // thread stays on screen until a snapshot replaces it.
       awaitingSnapshot = true
-      Task { await load() }
+      Task { [weak self] in await self?.load() }
     }
   }
 
@@ -843,8 +881,16 @@ final class SessionModel {
     }
   }
 
-  /// Sends the draft and its attachments, or queues them behind a running turn.
-  func send() {
+  /// Whether the session's active agent supports steering messages into a running turn.
+  var supportsSteering: Bool {
+    guard let id = session?.agentId ?? agentId else { return false }
+    return host.agents.first { $0.id == id }?.capabilities?.steering == true
+  }
+
+  /// Sends the draft and its attachments. While a turn is running, respects `runningMode` (or the
+  /// device's stored `RunningSendMode` preference when nil), falling back to queueing when the
+  /// active agent does not support steering.
+  func send(runningMode: RunningSendMode? = nil) {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend, let session else { return }
     actionFailure = nil
@@ -870,22 +916,34 @@ final class SessionModel {
     let message = Self.commentedMessage(commented, text)
     let content: [UserContent] = (message.isEmpty ? [] : [.text(message)]) + refs
     if !commented.isEmpty, switchingTo == nil {
-      // 带批注发送：空闲时主机立即派发，先行插入乐观气泡；若恰好进入队列（返回非空 itemId）或失败则撤回乐观气泡。
       let marker = QueuedComments(
         count: commented.count, text: String((text.isEmpty ? commented[0].note : text).prefix(QueuedComments.maxText)))
-      let optimisticId = session.status.isRunning ? nil : appendOptimistic(content: content)
-      Task {
-        do {
-          let queuedId = try await self.host.client.queue(self.id, content: content, comments: marker)
-          if queuedId != nil { self.rollbackOptimistic(optimisticId) }
-        } catch {
-          self.rollbackOptimistic(optimisticId)
-          self.putBack(taken, because: error)
+      if session.status.isRunning {
+        let effectiveMode = (runningMode ?? RunningSendMode.current()).effectiveMode(supportsSteering: supportsSteering)
+        if effectiveMode == .steer {
+          queueAndSteer(taken, content: content, comments: marker)
+        } else {
+          send(taken) { _ = try await self.host.client.queue(self.id, content: content, comments: marker) }
+        }
+      } else {
+        let optimisticId = appendOptimistic(content: content)
+        Task {
+          do {
+            let queuedId = try await self.host.client.queue(self.id, content: content, comments: marker)
+            if queuedId != nil { self.rollbackOptimistic(optimisticId) }
+          } catch {
+            self.rollbackOptimistic(optimisticId)
+            self.putBack(taken, because: error)
+          }
         }
       }
     } else if session.status.isRunning {
-      // 运行中排队项仍走原队列 UI，不插入乐观聊天记录气泡
-      send(taken) { _ = try await self.host.client.queue(self.id, content: content) }
+      let effectiveMode = (runningMode ?? RunningSendMode.current()).effectiveMode(supportsSteering: supportsSteering)
+      if effectiveMode == .steer {
+        queueAndSteer(taken, content: content)
+      } else {
+        send(taken) { _ = try await self.host.client.queue(self.id, content: content) }
+      }
     } else if let agent = switchingTo {
       let options = switchOptions
       let summarize = switchSummarize
@@ -896,7 +954,6 @@ final class SessionModel {
           self.id, agentId: agent, content: content, options: options, summarize: summarize)
       }
     } else {
-      // 空闲直接发送：立刻在线程末尾渲染乐观用户气泡，RPC 报错时撤回并恢复草稿。
       let optimisticId = appendOptimistic(content: content)
       Task {
         do {
@@ -909,17 +966,39 @@ final class SessionModel {
     }
   }
 
+  /// Queues the message and steers it into the running turn. If queueing fails, the draft is
+  /// restored; once queued, a failed steer rolls back the optimistic bubble and leaves the
+  /// message safely in the queue.
+  private func queueAndSteer(_ taken: Taken, content: [UserContent], comments: QueuedComments? = nil) {
+    let optimisticId = appendOptimistic(content: content, steered: true)
+    Task {
+      do {
+        guard let itemId = try await self.host.client.queue(self.id, content: content, comments: comments) else {
+          return
+        }
+        do {
+          try await self.host.client.steer(self.id, itemId: itemId)
+        } catch {
+          self.rollbackOptimistic(optimisticId)
+          self.fail(error)
+        }
+      } catch {
+        self.rollbackOptimistic(optimisticId)
+        self.putBack(taken, because: error)
+      }
+    }
+  }
+
   func stop() { run { try await self.host.client.cancel(self.id) } }
 
   /// Sends the draft into the running turn where the agent can steer; otherwise the host stops the
   /// turn and sends it as the next one. Once queued, a failed steer leaves it in the queue.
   func sendIntoTurn() {
     guard let drafted = takeDraft() else { return }
-    // 插队立即发送：先行渲染乐观气泡；若 queue 失败则撤回并恢复草稿，若 sendNow 失败则撤回气泡（留在队列 UI）。
     let optimisticId = appendOptimistic(content: drafted.content, steered: true)
     Task {
       do {
-        try await self.steer(drafted.content, optimisticId: optimisticId)
+        try await self.steer(drafted.content, comments: drafted.marker, optimisticId: optimisticId)
       } catch {
         self.rollbackOptimistic(optimisticId)
         self.putBack(drafted.taken, because: error)
@@ -935,30 +1014,39 @@ final class SessionModel {
       permission.options.first { $0.kind == .rejectOnce } ?? permission.options.first { $0.kind == .rejectAlways }
     guard let deny, let drafted = takeDraft() else { return }
     let content = drafted.content
+    let marker = drafted.marker
     let note = deny.note == true ? content.plainText : nil
     send(drafted.taken) {
       try await self.host.client.respondToPermission(
         self.id, requestId: permission.requestId, optionId: deny.id, note: note)
-      if note == nil { try await self.steer(content) }
+      if note == nil { try await self.steer(content, comments: marker) }
     }
   }
 
-  /// The draft and its attachments as content, emptying the box; nil when it cannot go.
-  private func takeDraft() -> (taken: Taken, content: [UserContent])? {
+  /// The draft, comments, and attachments as content, emptying the box; nil when it cannot go.
+  private func takeDraft() -> (taken: Taken, content: [UserContent], marker: QueuedComments?)? {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend else { return nil }
     let taken = take()
-    return (taken, (text.isEmpty ? [] : [.text(text)]) + taken.attachments.content)
+    let message = Self.commentedMessage(taken.comments, text)
+    let content: [UserContent] = (message.isEmpty ? [] : [.text(message)]) + taken.attachments.content
+    let marker = taken.comments.first.map { first in
+      QueuedComments(
+        count: taken.comments.count,
+        text: String((text.isEmpty ? first.note : text).prefix(QueuedComments.maxText)))
+    }
+    return (taken, content, marker)
   }
 
-  /// Queues the message and steers it in. Once it is queued only a failed steer can follow, which
-  /// leaves it in the queue, so that failure is said without putting it back.
-  private func steer(_ content: [UserContent], optimisticId: String? = nil) async throws {
-    guard let itemId = try await host.client.queue(id, content: content) else { return }
+  /// Queues the message and sends it now (steering where supported, else stopping and sending next).
+  /// Once it is queued only a failed send-now can follow, which leaves it in the queue.
+  private func steer(_ content: [UserContent], comments: QueuedComments? = nil, optimisticId: String? = nil)
+    async throws
+  {
+    guard let itemId = try await host.client.queue(id, content: content, comments: comments) else { return }
     do {
       try await host.client.sendNow(id, itemId: itemId)
     } catch {
-      // 插队失败时消息留在队列 UI 中，需撤回聊天流内的乐观气泡以免重复显示
       rollbackOptimistic(optimisticId)
       fail(error)
     }

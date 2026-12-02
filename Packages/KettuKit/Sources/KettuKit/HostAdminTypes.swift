@@ -199,6 +199,20 @@ public struct HostSettings: Codable, Hashable, Sendable {
   public var idleSessions: IdleSessions?
   /// Nil from hosts without Workflows.
   public var workflow: Workflow?
+  /// Read-only cloud availability reported by the host; absent from older hosts, which are treated as on.
+  public var cloud: Cloud?
+
+  /// Effective host cloud availability, defaulting to `true` when older hosts omit `cloud`.
+  public var cloudEnabled: Bool { cloud?.enabled ?? true }
+
+  public struct Cloud: Codable, Hashable, Sendable {
+    /// Whether Kettu's cloud services are turned on for this host; read-only for paired devices.
+    public var enabled: Bool
+
+    public init(enabled: Bool) {
+      self.enabled = enabled
+    }
+  }
 
   public struct Workflow: Codable, Hashable, Sendable {
     /// How many step sessions work at once across the host's tasks.
@@ -387,9 +401,9 @@ public struct HostSettingsPatch: Hashable, Sendable {
 public struct PairedDevice: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var name: String
-  /// `ios`, `web` or `desktop`.
+  /// `ios`, `android`, `web`, or `desktop`.
   public var kind: String
-  /// What the device runs, as "iOS 26.1".
+  /// Human-readable OS name with version when known (e.g. `"macOS 27.0.1"`, `"iOS 26.1"`, `"Android 15"`).
   public var platform: String
   /// The device's model, as "iPhone 17 Pro"; empty when it named none.
   public var model: String
@@ -810,10 +824,12 @@ public struct HostDetails: Codable, Hashable, Sendable {
   public var ownRelay: Bool?
   /// Supporting independent official and own relay switches; absent from older hosts.
   public var dualRelay: Bool?
+  /// Listing a Windows host's drives with `paths.drives`; absent from hosts before it.
+  public var drives: Bool?
 
   public init(
     name: String, version: String, system: String, sharing: Bool, updates: Bool, remoteUpdateFlow: Bool? = nil,
-    remoteSwitch: Bool, remoteReset: Bool, ownRelay: Bool? = nil, dualRelay: Bool? = nil
+    remoteSwitch: Bool, remoteReset: Bool, ownRelay: Bool? = nil, dualRelay: Bool? = nil, drives: Bool? = nil
   ) {
     self.name = name
     self.version = version
@@ -825,6 +841,7 @@ public struct HostDetails: Codable, Hashable, Sendable {
     self.remoteReset = remoteReset
     self.ownRelay = ownRelay
     self.dualRelay = dualRelay
+    self.drives = drives
   }
 }
 
